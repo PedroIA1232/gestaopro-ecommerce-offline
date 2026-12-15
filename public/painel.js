@@ -136,13 +136,15 @@ async function atualizarEstado() {
   const pendentes = estado.aguardando + estado.a_consultar;
   $('#cont-conversas').hidden = !pendentes;
   $('#cont-conversas').textContent = pendentes;
+  $('#cont-respostas').hidden = !estado.nao_entendidas;
+  $('#cont-respostas').textContent = estado.nao_entendidas;
 
   const avisos = [];
   if (estado.whatsapp !== 'conectado') {
     avisos.push(`<div class="aviso info"><span class="texto">${estado.leitor === 'ia' ? 'Robô lendo com IA.' : 'Robô lendo por palavras-chave (IA desligada).'} WhatsApp ainda não conectado. Para testar, use o <b>Simulador</b> na aba Conversas.</span></div>`);
   }
   for (const a of alertas.slice(0, 4)) {
-    avisos.push(`<div class="aviso ${a.tipo === 'falha_ia' || a.tipo === 'chamar' ? 'urgente' : ''}" data-alerta="${a.id}"><span class="texto">${esc(a.texto)}</span>
+    avisos.push(`<div class="aviso ${a.tipo === 'falha_ia' || a.tipo === 'chamar' ? 'urgente' : a.tipo === 'retorno' ? 'lembrete' : ''}" data-alerta="${a.id}"><span class="texto">${esc(a.texto)}</span>
       ${a.conversa_id ? `<button class="botao pequeno" data-abrir-conversa="${a.conversa_id}" data-lido="${a.id}">Abrir</button>` : ''}
       <button class="botao pequeno fantasma" data-lido="${a.id}" aria-label="Dispensar aviso">OK</button></div>`);
   }
@@ -172,6 +174,7 @@ async function atualizarAba() {
   if (tela.aba === 'clientes') await atualizarClientes();
   if (tela.aba === 'bikes') await atualizarBikes();
   if (tela.aba === 'respostas') await carregarRespostas();
+  if (tela.aba === 'resultados') await atualizarResultados();
 }
 
 async function atualizarTudo() {
@@ -257,10 +260,15 @@ async function desenharConversa(id) {
     ${!c.robo_ativo && !c.aguardando_pedro ? '<div class="faixa">Robô calado nesta conversa. Ligue em "Robô aqui" para ele voltar.</div>' : ''}
     ${c.consulta ? `<div class="faixa azul"><span>A consultar: <b>${esc(c.consulta.pedido)}</b></span><button class="botao pequeno primario" data-consulta-conv="${c.consulta.id}">Lançar e enviar</button></div>` : ''}
     <div class="mensagens" id="mensagens">${c.mensagens.map((m) => bolha(m)).join('') || '<div class="vazio">Sem mensagens.</div>'}</div>
+    <div class="extras-resposta">
+      <button type="button" class="botao pequeno" id="mandar-bike">Mandar bike</button>
+      <select id="texto-pronto" class="pequeno" aria-label="Inserir texto pronto"><option value="">Texto pronto…</option></select>
+    </div>
     <form class="responder" id="form-responder">
       <textarea id="resposta-pedro" placeholder="Responder como Pedro…" title="Sai pelo número da loja" rows="1"></textarea>
       <button class="botao primario" type="submit">Enviar</button>
     </form>`;
+  ligarExtrasDaConversa(id);
   $('#resposta-pedro').value = rascunho;
   if (estavaDigitando) $('#resposta-pedro').focus();
   const lista = $('#mensagens');
@@ -850,7 +858,9 @@ async function carregarRespostas() {
   for (const k of ['nome_loja', 'entrega', 'garantia', 'endereco', 'pagamento', 'horario']) form[k].value = r[k] ?? '';
   form.marcas_consulta.value = (r.marcas_consulta ?? []).join(', ');
   tela.textosRobo = t;
+  tela.prontos = null;
   desenharFrases(); desenharPalavras(); desenharRapidas(); desenharMenu();
+  await desenharNaoEntendidas();
   abrirSubResposta(tela.subResposta ?? 'info');
 }
 const rodapeSalvar = (id, rotulo) => `<div class="acoes"><button class="botao primario" type="submit">${rotulo}</button><span class="ok" id="${id}" role="status"></span></div>`;
@@ -1022,6 +1032,173 @@ $('#form-testar').addEventListener('submit', async (e) => {
       <div class="acao-teste ${r.acao === 'chamar_pedro' ? 'chama' : ''}"><b>O robô:</b> ${esc(NOMES_ACAO[r.acao] ?? r.acao)}</div>
       <div class="bolhas-teste">${r.mensagens.map((m) => `<div class="bolha robo"><div class="texto">${negrito(m.texto)}</div>${m.fotos?.length ? `<div class="pequeno suave">+ ${m.fotos.length} foto(s)</div>` : ''}</div>`).join('')}</div>`;
   } catch (err) { caixa.innerHTML = `<p class="erro">${esc(err.message)}</p>`; }
+});
+
+// ---------- Textos prontos e "mandar bike" na conversa ----------
+async function textosProntos() {
+  if (!tela.prontos) {
+    const [r, t] = await Promise.all([api('GET', '/api/respostas'), api('GET', '/api/robo/textos')]);
+    const nomes = { entrega: 'Entrega', garantia: 'Garantia', endereco: 'Endereço', pagamento: 'Pagamento', horario: 'Horário' };
+    tela.prontos = [
+      ...Object.entries(nomes).filter(([k]) => r[k]).map(([k, n]) => ({ rotulo: n, texto: r[k] })),
+      ...t.rapidas.filter((x) => !x.chamar_pedro).map((x) => ({ rotulo: x.palavras[0], texto: x.texto })),
+    ];
+  }
+  return tela.prontos;
+}
+function ligarExtrasDaConversa(id) {
+  $('#texto-pronto').addEventListener('focus', async (e) => {
+    const lista = await textosProntos();
+    if (e.target.options.length > 1) return;
+    e.target.insertAdjacentHTML('beforeend', lista.length
+      ? lista.map((x, i) => `<option value="${i}">${esc(x.rotulo)}</option>`).join('')
+      : '<option disabled>Nenhum ainda (aba Respostas)</option>');
+  });
+  $('#texto-pronto').addEventListener('change', async (e) => {
+    const x = (await textosProntos())[Number(e.target.value)];
+    if (x) {
+      const campo = $('#resposta-pedro');
+      campo.value = campo.value ? `${campo.value}\n${x.texto}` : x.texto;
+      campo.focus();
+    }
+    e.target.value = '';
+  });
+  $('#mandar-bike').addEventListener('click', () => abrirMandarBike(id));
+}
+async function abrirMandarBike(conversaId) {
+  const bikes = (await api('GET', '/api/bikes')).filter((b) => b.disponivel && !b.vendida);
+  abrirModal(`<div class="formulario">
+    <div class="modal-topo"><h2 class="titulo-secao">Mandar bike do cadastro</h2><button type="button" class="botao fantasma" data-fechar>Fechar</button></div>
+    <p class="suave">Vai com foto, configuração e preço do cadastro. O robô fica calado nesta conversa, como quando você responde.</p>
+    <input type="search" id="busca-mandar" placeholder="Buscar marca, modelo, aro ou tamanho" aria-label="Buscar bike" autocomplete="off">
+    <ul class="lista-mandar" id="lista-mandar">${bikes.map((b) => `<li data-busca="${esc(normalizarBusca(`${b.marca} ${b.modelo} aro ${b.aro} ${b.tamanho} ${TIPOS[b.tipo] ?? ''}`))}">
+      ${b.fotos?.[0] ? `<img src="${esc(b.fotos[0])}" alt="">` : '<span class="sem-foto-mini"></span>'}
+      <span class="t"><b>${esc(b.marca)} ${esc(b.modelo)}</b><span class="suave pequeno">${b.aro ? `aro ${esc(b.aro)}` : ''}${b.tamanho ? ` · ${esc(b.tamanho)}` : ''} · ${reais(b.preco_vista)}</span></span>
+      <button type="button" class="botao pequeno primario" data-mandar="${b.id}">Enviar</button></li>`).join('') || '<li class="vazio">Nenhuma bike disponível.</li>'}</ul>
+  </div>`);
+  $('#busca-mandar').addEventListener('input', (e) => {
+    const q = normalizarBusca(e.target.value);
+    $$('#lista-mandar li[data-busca]').forEach((li) => { li.hidden = q && !li.dataset.busca.includes(q); });
+  });
+  $('#lista-mandar').addEventListener('click', async (e) => {
+    const id = e.target.closest('[data-mandar]')?.dataset.mandar;
+    if (!id) return;
+    e.target.disabled = true;
+    try {
+      await api('POST', `/api/conversas/${conversaId}/enviar-bike`, { bike_id: Number(id) });
+      fecharModal();
+      recado('Bike enviada');
+      tela.assinaturaConversa = '';
+      await atualizarConversas();
+      await atualizarEstado();
+    } catch (err) { avisar(err.message); e.target.disabled = false; }
+  });
+}
+
+// ---------- Não entendidas ----------
+async function desenharNaoEntendidas() {
+  const lista = await api('GET', '/api/robo/nao-entendidas');
+  $('#cont-nao-entendidas').textContent = lista.length ? `(${lista.length})` : '';
+  $('#nao-entendidas').innerHTML = `<h3 class="titulo-sub">O que o robô não entendeu</h3>
+    <p class="suave">Mensagens em que o robô respondeu "não entendi". Ensine uma resposta rápida ou uma palavra-chave para ele acertar na próxima.</p>
+    ${lista.length ? `<ul class="lista-nao-entendidas">${lista.map((n) => `<li class="item-lista">
+      <div class="t"><span class="msg">"${esc(n.texto)}"</span><span class="suave pequeno">${esc(n.cliente || 'Cliente')} · ${hora(n.criado)}</span></div>
+      <div class="botoes-barra">
+        <button type="button" class="botao pequeno primario" data-ensinar="${n.id}">Ensinar resposta</button>
+        <button type="button" class="botao pequeno fantasma" data-ignorar="${n.id}">Ignorar</button>
+      </div></li>`).join('')}</ul>` : '<p class="vazio">Nada por aqui. Quando o robô não entender alguém, a mensagem aparece nesta lista.</p>'}`;
+  tela.naoEntendidas = lista;
+}
+$('#nao-entendidas').addEventListener('click', async (e) => {
+  const ensinar = e.target.closest('[data-ensinar]')?.dataset.ensinar;
+  const ignorar = e.target.closest('[data-ignorar]')?.dataset.ignorar;
+  if (ignorar) { await api('POST', `/api/robo/nao-entendidas/${ignorar}/resolver`, {}); await desenharNaoEntendidas(); await atualizarEstado(); }
+  if (ensinar) {
+    const n = tela.naoEntendidas.find((x) => x.id === Number(ensinar));
+    await api('POST', `/api/robo/nao-entendidas/${ensinar}/resolver`, {});
+    const palavra = normalizarBusca(n.texto).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+    abrirSubResposta('rapidas');
+    desenharRapidas([...lerRapidas().map((r) => ({ ...r, palavras: [r.palavras].filter(Boolean) })), { palavras: [palavra], texto: '', chamar_pedro: false }]);
+    $$('#form-rapidas [name=texto]').at(-1).focus();
+    recado('Ajuste a palavra-chave, escreva a resposta e salve');
+    await desenharNaoEntendidas();
+    await atualizarEstado();
+  }
+});
+
+// ---------- Resultados ----------
+async function atualizarResultados() {
+  const dias = tela.diasResultados ?? 30;
+  $$('#periodo-resultados [data-dias]').forEach((b) => b.classList.toggle('ativo', Number(b.dataset.dias) === dias));
+  const r = await api('GET', `/api/resultados/${dias}`);
+  const pct = r.atendidas ? Math.round((r.so_robo / r.atendidas) * 100) : 0;
+  const maxDia = Math.max(1, ...r.por_dia.map((d) => d.recebidas));
+  const maxBike = Math.max(1, ...r.bikes_mais_oferecidas.map((b) => b.vezes));
+  const diaCurto = (d) => d.split('-').reverse().slice(0, 2).join('/');
+  $('#resultados').innerHTML = `
+    <div class="resumo-crm">
+      <div class="medida"><span class="numero">${r.conversas_novas}</span><span class="rotulo">conversas novas</span></div>
+      <div class="medida"><span class="numero">${r.atendidas ? `${pct}%` : '–'}</span><span class="rotulo">resolvidas só pelo robô (${r.so_robo} de ${r.atendidas})</span></div>
+      <div class="medida"><span class="numero">${r.chamaram_pedro}</span><span class="rotulo">vezes que chamou você</span></div>
+      <div class="medida venda"><span class="numero">${reais(r.vendas.total_centavos)}</span><span class="rotulo">${r.vendas.quantidade} ${r.vendas.quantidade === 1 ? 'venda' : 'vendas'} no período</span></div>
+    </div>
+    <div class="grade-resultados">
+      <section class="cartao painel-grafico" aria-labelledby="t-dias">
+        <h3 class="titulo-sub" id="t-dias">Mensagens de clientes por dia</h3>
+        <div class="barras" role="img" aria-label="Mensagens recebidas por dia, últimos ${r.por_dia.length} dias. Maior dia: ${maxDia === 1 && !r.por_dia.some((d) => d.recebidas) ? 0 : maxDia}.">
+          ${r.por_dia.map((d) => `<div class="coluna-barra" title="${diaCurto(d.dia)}: ${d.recebidas} ${d.recebidas === 1 ? 'mensagem' : 'mensagens'}"><span class="valor-barra">${d.recebidas}</span><span class="barra-dia" style="height:${Math.round((d.recebidas / maxDia) * 100)}%"></span></div>`).join('')}
+        </div>
+        <div class="eixo-barras suave pequeno"><span>${diaCurto(r.por_dia[0].dia)}</span><span>hoje</span></div>
+        <table class="escondido"><caption>Mensagens por dia</caption><tr><th>Dia</th><th>Mensagens</th></tr>${r.por_dia.map((d) => `<tr><td>${diaCurto(d.dia)}</td><td>${d.recebidas}</td></tr>`).join('')}</table>
+      </section>
+      <section class="cartao painel-grafico" aria-labelledby="t-bikes">
+        <h3 class="titulo-sub" id="t-bikes">Bikes mais oferecidas</h3>
+        ${r.bikes_mais_oferecidas.length ? `<ul class="ranking">${r.bikes_mais_oferecidas.map((b) => `<li><span class="nome">${esc(b.nome)}</span><span class="trilho"><span class="barra-h" style="width:${Math.round((b.vezes / maxBike) * 100)}%"></span></span><span class="n">${b.vezes}</span></li>`).join('')}</ul>` : '<p class="vazio pequeno">O robô ainda não ofereceu bikes.</p>'}
+      </section>
+      <section class="cartao painel-grafico" aria-labelledby="t-melhorar">
+        <h3 class="titulo-sub" id="t-melhorar">Para o robô melhorar</h3>
+        <ul class="lista-melhorar">
+          <li><b>${r.nao_entendidas}</b> ${r.nao_entendidas === 1 ? 'mensagem que ele não entendeu' : 'mensagens que ele não entendeu'} <button type="button" class="botao pequeno" data-ir="naoentendidas">Ver e ensinar</button></li>
+          <li><b>${r.perguntas_sem_resposta}</b> ${r.perguntas_sem_resposta === 1 ? 'pergunta' : 'perguntas'} sem resposta cadastrada <button type="button" class="botao pequeno" data-ir="info">Completar respostas</button></li>
+          <li><b>${r.consultas}</b> ${r.consultas === 1 ? 'pedido foi' : 'pedidos foram'} para "A consultar" (bikes que você não tem cadastradas)</li>
+        </ul>
+      </section>
+    </div>`;
+}
+$('#periodo-resultados').addEventListener('click', (e) => {
+  const d = e.target.closest('[data-dias]')?.dataset.dias;
+  if (d) { tela.diasResultados = Number(d); atualizarResultados(); }
+});
+$('#resultados').addEventListener('click', (e) => {
+  const ir = e.target.closest('[data-ir]')?.dataset.ir;
+  if (ir) { tela.subResposta = ir; trocarAba('respostas'); }
+});
+
+// ---------- Baixar dados ----------
+function baixar(nome, conteudo, tipo) {
+  const url = URL.createObjectURL(new Blob([conteudo], { type: tipo }));
+  const a = document.createElement('a');
+  a.href = url; a.download = nome; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+const hojeArquivo = () => dataDaqui(0);
+async function baixarPlanilha() {
+  const clientes = await api('GET', '/api/clientes');
+  const cel = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const linhas = [['Nome', 'Telefone', 'Etapa', 'Procura', 'Próximo contato', 'Valor da venda', 'Anotações', 'Cliente desde']]
+    .concat(clientes.map((c) => [c.nome, telefoneBonito(c.telefone), c.etapa, c.procura, c.proximo_contato ? c.proximo_contato.split('-').reverse().join('/') : '',
+      Number.isInteger(c.valor_venda) ? centavosParaCampo(c.valor_venda) : '', c.anotacoes, hora(c.criado).split(',')[0]]));
+  baixar(`clientes-${hojeArquivo()}.csv`, `﻿${linhas.map((l) => l.map(cel).join(';')).join('\r\n')}`, 'text/csv;charset=utf-8');
+  recado('Planilha baixada (abre no Excel ou Google Planilhas)');
+}
+$('#baixar-planilha').addEventListener('click', () => baixarPlanilha().catch((e) => avisar(e.message)));
+$('#baixar-planilha-2').addEventListener('click', () => baixarPlanilha().catch((e) => avisar(e.message)));
+$('#baixar-copia').addEventListener('click', async () => {
+  try {
+    const dados = await api('GET', '/api/backup');
+    baixar(`copia-loja-${hojeArquivo()}.json`, JSON.stringify(dados), 'application/json');
+    recado('Cópia de segurança baixada');
+  } catch (err) { avisar(err.message); }
 });
 
 // ---------- Atualização automática ----------

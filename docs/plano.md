@@ -11,6 +11,7 @@ Escreva os testes de cada parte antes do código.
 - [x] 3. **Painel:** quatro abas, login, liga e desliga; conferir em 390px e 1280px
 - [x] 4. **Simulador:** conversar como cliente dentro do painel, sem WhatsApp. O Pedro testa e aprova (aguardando o Pedro)
 - [~] 5. **IA:** (construída e testada com IA de mentira; desligada até o Pedro aprovar o custo) classificação com resposta estruturada e validada; se falhar, chama o Pedro
+- [x] Extras: não entendidas, aviso de retorno, Resultados, mandar bike, texto pronto, planilha e cópia
 - [ ] 6. **WhatsApp por QR Code** no chip separado, com números conhecidos
 - [ ] 7. **Servidor e cópia diária**, depois de aprovar os custos
 

@@ -3,10 +3,10 @@
 
 import { decidir, resumoPerfil } from '../core/regras.js';
 import { validarClassificacao } from '../core/interpretar.js';
-import { validarBike, textoBike } from '../core/bikes.js';
+import { validarBike, textoBike, nomeBike } from '../core/bikes.js';
 import { roboLigado, lerHora, dataEmSaoPaulo, dataValida } from '../core/horario.js';
 import { CONFIG_PADRAO, ETAPAS } from '../core/config.js';
-import { ErroDuplicado } from '../dados/esquema.js';
+import { ErroDuplicado, ESQUEMA } from '../dados/esquema.js';
 import {
   aplicarPersonalizacao, validarFrases, validarPalavras, validarRapidas, validarMenu,
   FRASES_PADRAO, MENU_PADRAO, CATEGORIAS_PALAVRAS, ACOES_MENU,
@@ -143,7 +143,21 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
   }
 
   // Passa pelas conversas que já esperaram o cliente terminar de digitar.
+  // Lembrete de retorno: no dia do "próximo contato", um aviso por cliente.
+  function verificarLembretes() {
+    const dia = dataEmSaoPaulo(agora());
+    for (const c of banco.listar('clientes')) {
+      if (!c.proximo_contato || c.proximo_contato > dia || c.lembrete_em === c.proximo_contato) continue;
+      if (['Vendido', 'Perdido'].includes(c.etapa)) continue;
+      const conv = banco.listar('conversas', { cliente_id: c.id })[0];
+      const quando = c.proximo_contato === dia ? 'Hoje é dia de retornar para' : 'Retorno atrasado:';
+      criarAlerta('retorno', `${quando} ${nomeCliente(c)}${c.procura ? ` (${c.procura})` : ''}.`, conv?.id ?? null);
+      banco.atualizar('clientes', c.id, { lembrete_em: c.proximo_contato });
+    }
+  }
+
   async function processarPendentes() {
+    verificarLembretes();
     const prontas = banco.listar('conversas', { pendente: true })
       .filter((c) => agora() - c.ultima_entrada >= esperaMs && !processando.has(c.id));
     const resultados = [];
@@ -216,6 +230,9 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
         if (!consultaPendente) criarAlerta('consulta', `${nomeCliente(cliente)} pediu: ${d.consulta.pedido}. Está em "A consultar".`, id);
       }
       if (d.alerta) criarAlerta(d.acao === 'chamar_pedro' ? 'chamar' : 'info', `${nomeCliente(cliente)} ${d.alerta}.`, id);
+      if (d.motivo === 'nao_entendeu' && textos.join(' ').trim()) {
+        banco.inserir('nao_entendidas', { conversa_id: id, texto: textos.join('\n').slice(0, 1000), resolvida: false, criado: agora() });
+      }
 
       await enviar(conv, d.mensagens, 'robo');
       return { acao: d.acao };
@@ -273,7 +290,7 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
       return {
         id: conv.id, cliente_id: conv.cliente_id, nome: cliente?.nome ?? '', telefone: cliente?.telefone ?? '', etapa: cliente?.etapa,
         robo_ativo: conv.robo_ativo, aguardando_pedro: conv.aguardando_pedro, pendente: conv.pendente, canal: conv.canal,
-        ultima: ultima ? { texto: ultima.tipo === 'audio' ? '🎤 Áudio' : ultima.texto, autor: ultima.autor, criado: ultima.criado } : null,
+        ultima: ultima ? { texto: ultima.tipo === 'audio' ? 'Áudio' : ultima.texto, autor: ultima.autor, criado: ultima.criado } : null,
         nao_lidas: msgs.filter((m) => m.direcao === 'entrada' && m.id > conv.ultima_lida).length,
         atualizado: conv.atualizado,
       };
@@ -430,11 +447,81 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
     return { classificacao: p.classificacao, extras: p.extras, acao: d.acao, alerta: d.alerta, mensagens: d.mensagens };
   }
 
+  // ---------- Pedro manda uma bike do cadastro (preço sai do cadastro) ----------
+  async function enviarBikeNaConversa(conversaId, bikeId) {
+    const conv = banco.obter('conversas', Number(conversaId));
+    if (!conv) throw new ErroUsuario('Conversa não encontrada.', 404);
+    const bike = banco.obter('bikes', Number(bikeId));
+    if (!bike) throw new ErroUsuario('Bike não encontrada.', 404);
+    pedroAssumiu(conv);
+    await enviar(banco.obter('conversas', conv.id), [{ texto: textoBike(bike), fotos: (bike.fotos ?? []).slice(0, 4) }], 'pedro');
+    const atual = banco.obter('conversas', conv.id);
+    banco.atualizar('conversas', conv.id, { ofertadas: [...new Set([...atual.ofertadas, bike.id])] });
+    return { ok: true };
+  }
+
+  // ---------- O que o robô não entendeu ----------
+  function listarNaoEntendidas() {
+    return banco.listar('nao_entendidas', { resolvida: false }).reverse().slice(0, 100).map((n) => {
+      const conv = banco.obter('conversas', n.conversa_id);
+      return { ...n, cliente: conv ? nomeCliente(clienteDaConversa(conv)) : '' };
+    });
+  }
+  function resolverNaoEntendida(id) {
+    if (!banco.obter('nao_entendidas', Number(id))) throw new ErroUsuario('Não encontrada.', 404);
+    return banco.atualizar('nao_entendidas', Number(id), { resolvida: true });
+  }
+
+  // ---------- Resultados ----------
+  function resultados({ dias = 30 } = {}) {
+    const n = [7, 30, 90].includes(Number(dias)) ? Number(dias) : 30;
+    const desde = agora() - n * 86400000;
+    const msgs = banco.listar('mensagens');
+    const doPeriodo = msgs.filter((m) => m.criado >= desde);
+    const conversas = banco.listar('conversas');
+    const primeiraDe = new Map();
+    for (const m of msgs) if (!primeiraDe.has(m.conversa_id)) primeiraDe.set(m.conversa_id, m.criado);
+    const novas = conversas.filter((c) => (primeiraDe.get(c.id) ?? 0) >= desde && c.canal !== 'simulador');
+    const autores = (id) => new Set(doPeriodo.filter((m) => m.conversa_id === id).map((m) => m.autor));
+    const ativas = conversas.filter((c) => c.canal !== 'simulador' && autores(c.id).has('cliente'));
+    const soRobo = ativas.filter((c) => !autores(c.id).has('pedro') && !c.aguardando_pedro).length;
+    const alertas = banco.listar('alertas').filter((a) => a.criado >= desde);
+    const vendidos = banco.listar('clientes').filter((c) => c.etapa === 'Vendido' && c.etapa_em >= desde);
+    const contagem = new Map();
+    for (const c of conversas) for (const id of c.ofertadas ?? []) contagem.set(id, (contagem.get(id) ?? 0) + 1);
+    const bikes = [...contagem].sort((a, b) => b[1] - a[1]).slice(0, 5)
+      .map(([id, vezes]) => ({ nome: (() => { const b = banco.obter('bikes', id); return b ? nomeBike(b) : 'Bike apagada'; })(), vezes }));
+    const porDia = [];
+    for (let i = Math.min(n, 30) - 1; i >= 0; i -= 1) {
+      const dia = dataEmSaoPaulo(agora() - i * 86400000);
+      porDia.push({ dia, recebidas: doPeriodo.filter((m) => m.direcao === 'entrada' && dataEmSaoPaulo(m.criado) === dia).length });
+    }
+    return {
+      dias: n,
+      conversas_novas: novas.length,
+      atendidas: ativas.length,
+      so_robo: soRobo,
+      chamaram_pedro: alertas.filter((a) => a.tipo === 'chamar').length,
+      consultas: banco.listar('consultas').filter((c) => c.criado >= desde).length,
+      perguntas_sem_resposta: alertas.filter((a) => a.tipo === 'info' && a.texto.includes('não está nas Respostas')).length,
+      nao_entendidas: banco.listar('nao_entendidas').filter((x) => x.criado >= desde).length,
+      vendas: { quantidade: vendidos.length, total_centavos: vendidos.reduce((s, c) => s + (c.valor_venda ?? 0), 0) },
+      bikes_mais_oferecidas: bikes,
+      por_dia: porDia,
+    };
+  }
+
+  // ---------- Cópia de segurança ----------
+  function copiaDeSeguranca() {
+    return { sistema: 'painel-loja-bikes', versao: 1, gerado: new Date(agora()).toISOString(), tabelas: Object.fromEntries(Object.keys(ESQUEMA).map((t) => [t, banco.listar(t)])) };
+  }
+
   function estado() {
     return {
       robo: lerConfig('robo'), robo_ligado_agora: roboLigadoAgora(),
       alertas: banco.listar('alertas', { lido: false }).length,
       a_consultar: banco.listar('consultas', { status: 'pendente' }).length,
+      nao_entendidas: banco.listar('nao_entendidas', { resolvida: false }).length,
       aguardando: banco.listar('conversas', { aguardando_pedro: true }).length,
       nome_loja: lerConfig('respostas').nome_loja,
       whatsapp: 'nao_conectado',
@@ -447,6 +534,7 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
     ligarRoboNaConversa, listarConversas, obterConversa, listarBikes, salvarBike, removerBike,
     listarConsultas, enviarConsulta, cancelarConsulta, listarClientes, criarCliente, atualizarCliente, removerCliente, resumoCrm,
     listarAlertas, marcarAlertaLido, criarAlerta, config, salvarRobo, salvarRespostas, salvarMarcasConsulta, estado,
+    enviarBikeNaConversa, listarNaoEntendidas, resolverNaoEntendida, resultados, copiaDeSeguranca, verificarLembretes,
     textosDoRobo, salvarFrases, salvarPalavras, salvarRapidas, salvarMenu, testarMensagem,
   };
 }

@@ -190,6 +190,7 @@ export function decidir({
 
   // 8) Qualquer outra coisa.
   r.acao = 'responder';
+  if (!ofertadas.length) r.motivo = 'nao_entendeu';
   const fala = ofertadas.length ? f.depois_oferta
     : menu ? `${f.nao_entendi}\n\n${textoMenu(menu)}` : f.nao_entendi;
   r.mensagens.push(msg(prefixo + fala));

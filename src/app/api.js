@@ -56,6 +56,11 @@ export function criarApi({ loja, conferirSenha, salvarFoto, agora = () => Date.n
     ['POST', /^\/api\/bikes\/(\d+)$/, ({ p, corpo }) => resultadoBike(loja.salvarBike(corpo ?? {}, p[1]))],
     ['DELETE', /^\/api\/bikes\/(\d+)$/, ({ p }) => ({ ok: loja.removerBike(p[1]) })],
 
+    ['POST', /^\/api\/conversas\/(\d+)\/enviar-bike$/, ({ p, corpo }) => loja.enviarBikeNaConversa(p[1], corpo?.bike_id)],
+    ['GET', /^\/api\/robo\/nao-entendidas$/, () => loja.listarNaoEntendidas()],
+    ['POST', /^\/api\/robo\/nao-entendidas\/(\d+)\/resolver$/, ({ p }) => loja.resolverNaoEntendida(p[1])],
+    ['GET', /^\/api\/resultados\/(7|30|90)$/, ({ p }) => loja.resultados({ dias: Number(p[1]) })],
+    ['GET', /^\/api\/backup$/, () => loja.copiaDeSeguranca()],
     ['GET', /^\/api\/robo\/textos$/, () => loja.textosDoRobo()],
     ['POST', /^\/api\/robo\/frases$/, ({ corpo }) => loja.salvarFrases(corpo ?? {})],
     ['POST', /^\/api\/robo\/palavras$/, ({ corpo }) => loja.salvarPalavras(corpo ?? {})],

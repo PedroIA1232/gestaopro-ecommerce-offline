@@ -7,7 +7,7 @@ export const ESQUEMA = {
   },
   clientes: {
     telefone: 'text', nome: 'text', procura: 'text', etapa: 'text', anotacoes: 'text',
-    criado: 'int', atualizado: 'int', etapa_em: 'int', proximo_contato: 'text', valor_venda: 'int',
+    criado: 'int', atualizado: 'int', etapa_em: 'int', proximo_contato: 'text', valor_venda: 'int', lembrete_em: 'text',
   },
   conversas: {
     cliente_id: 'int', robo_ativo: 'bool', perfil: 'json', ofertadas: 'json', pendente: 'bool',
@@ -21,6 +21,7 @@ export const ESQUEMA = {
   consultas: {
     conversa_id: 'int', cliente_id: 'int', pedido: 'text', perfil: 'json', status: 'text', bike_id: 'int', criado: 'int',
   },
+  nao_entendidas: { conversa_id: 'int', texto: 'text', resolvida: 'bool', criado: 'int' },
   alertas: { tipo: 'text', texto: 'text', conversa_id: 'int', lido: 'bool', criado: 'int' },
   config: { chave: 'text', valor: 'json' },
 };

@@ -26,12 +26,13 @@ Os dados ficam em `data/loja.db` (fora do git).
 O leitor de mensagens padrão é por palavras-chave (`src/core/interpretar.js`). A IA (`src/ia/leitor.js`) gera a mesma classificação, conferida por `validarClassificacao`; se falhar, a conversa vai para o Pedro. Ela só liga com `IA_LIGADA=sim` e uma chave no `.env` (é paga; ver `.env.example`). `node scripts/avaliar-ia.js` compara os leitores nos casos de `test/casos-ia.json` (com `--ia` usa a IA e custa centavos).
 
 ## Respostas do robô (sem IA)
-Aba Respostas, cinco partes:
+Aba Respostas, seis partes:
 - **Informações**: entrega, garantia, endereço, pagamento, horário e marcas sob consulta.
 - **Frases do robô**: cada fala do robô; campo vazio usa a frase padrão. `{loja}` vira o nome da loja.
 - **Palavras-chave**: palavras extras por assunto (somam às que o robô já conhece).
 - **Respostas rápidas**: "se o cliente escrever X, responda Y", com opção de chamar o Pedro.
 - **Menu**: opções numeradas no primeiro "oi" e quando o cliente escreve "menu".
+- **Não entendidas**: mensagens em que o robô disse "não entendi". "Ensinar" abre uma resposta rápida já preenchida; "Ignorar" tira da lista.
 - **Testar o robô**: mostra o que o robô entenderia e responderia, sem enviar nada.
 Código em `src/core/personalizado.js` (aplicado depois da leitura, vale com ou sem IA).
 
@@ -40,4 +41,14 @@ Código em `src/core/personalizado.js` (aplicado depois da leitura, vale com ou 
 - "+ Novo cliente" para quem chegou por fora do WhatsApp; o telefone vira o formato do WhatsApp e, se a pessoa chamar depois, cai no mesmo cadastro.
 - No computador, arraste o cartão entre colunas. Ao soltar em Vendido, o painel pede o valor da venda.
 - Cada cliente tem "Próximo contato" (com atalhos Amanhã / 3 dias / 1 semana), o que procura e anotações.
+- No dia do "Próximo contato" aparece um aviso no topo ("Hoje é dia de retornar..."), uma vez só. Vendido e Perdido não avisam.
+- "Baixar planilha" gera um arquivo que abre no Excel ou Google Planilhas.
 - Bikes: "Duplicar" copia uma bike para cadastrar outro tamanho ou cor.
+
+## Conversas
+- "Mandar bike": escolhe uma bike do cadastro e manda ficha, preço e fotos como Pedro (o robô se cala na conversa).
+- "Texto pronto": usa as respostas rápidas e informações da loja para responder sem digitar.
+
+## Resultados
+Aba com 7, 30 ou 90 dias: conversas novas, quantas o robô resolveu sozinho, vezes que chamou o Pedro, vendas, mensagens por dia, bikes mais oferecidas e o que o robô precisa aprender. Conversas do simulador não entram.
+"Baixar cópia" salva tudo num arquivo (guarde num pendrive ou no Google Drive). Restaurar a cópia ainda não existe.

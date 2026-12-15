@@ -34,7 +34,7 @@ async function semRolagemLateral(pagina, largura) {
 }
 
 async function rodar(largura, altura, rotulo) {
-  const contexto = await navegador.newContext({ viewport: { width: largura, height: altura }, deviceScaleFactor: 2, locale: 'pt-BR' });
+  const contexto = await navegador.newContext({ viewport: { width: largura, height: altura }, deviceScaleFactor: 2, locale: 'pt-BR', acceptDownloads: true });
   const p = await contexto.newPage();
   const errosJs = [];
   p.on('pageerror', (e) => errosJs.push(e.message));
@@ -142,6 +142,20 @@ async function rodar(largura, altura, rotulo) {
     assert.equal(await p.isChecked('#robo-conversa'), false);
     await semRolagemLateral(p, largura);
     await foto('conversa');
+  });
+
+  await passo(`[${rotulo}] Pedro manda bike do cadastro e usa texto pronto`, async () => {
+    await p.click('#mandar-bike');
+    await p.waitForSelector('#lista-mandar li[data-busca]');
+    await p.fill('#busca-mandar', 'alpha');
+    await p.locator('#lista-mandar li:not([hidden]) [data-mandar]').first().click();
+    await p.waitForSelector('#mensagens .bolha.pedro:has-text("Alpha 29")');
+    await p.waitForSelector('#mensagens .bolha.pedro:has-text("R$ 1.899,00")');
+    await p.selectOption('#texto-pronto', { index: 1 }).catch(async () => { await p.focus('#texto-pronto'); await p.waitForTimeout(300); await p.selectOption('#texto-pronto', { index: 1 }); });
+    assert.notEqual(await p.inputValue('#resposta-pedro'), '', 'texto pronto entrou no campo');
+    await p.fill('#resposta-pedro', '');
+    await semRolagemLateral(p, largura);
+    await foto('mandar-bike');
   });
 
   await passo(`[${rotulo}] marca sob consulta vai para a fila e o Pedro envia`, async () => {
@@ -336,6 +350,50 @@ async function rodar(largura, altura, rotulo) {
     await p.waitForSelector('#ok-menu:has-text("salvo")');
     assert.equal(loja.config().menu.ativo, false);
     await p.click('#sub-respostas [data-sub-aba=info]');
+  });
+
+  await passo(`[${rotulo}] não entendidas: aparece, e "Ensinar" abre resposta rápida`, async () => {
+    const tel = `55119${largura}0009`;
+    const peca = largura > 600 ? 'bagageiro' : 'paralama';
+    loja.receberMensagem({ telefone: tel, nome: `Zé ${rotulo}`, texto: 'oi', ext_id: `ze-${rotulo}-1` });
+    await new Promise((r) => setTimeout(r, 2600));
+    await loja.processarPendentes();
+    loja.receberMensagem({ telefone: tel, nome: `Zé ${rotulo}`, texto: `tem ${peca}`, ext_id: `ze-${rotulo}-2` });
+    await new Promise((r) => setTimeout(r, 2600));
+    await loja.processarPendentes();
+    await p.click('.abas [data-aba=conversas]');
+    await p.click('.abas [data-aba=respostas]');
+    await p.click('#sub-respostas [data-sub-aba=naoentendidas]');
+    await p.waitForSelector(`#nao-entendidas li:has-text("tem ${peca}")`);
+    await foto('nao-entendidas');
+    await p.click(`#nao-entendidas li:has-text("tem ${peca}") [data-ensinar]`);
+    await p.waitForSelector('#form-rapidas:not([hidden])');
+    assert.equal(await p.locator('#form-rapidas [name=palavras]').last().inputValue(), `tem ${peca}`);
+    await p.fill('#form-rapidas [name=palavras] >> nth=-1', peca);
+    await p.fill('#form-rapidas [name=texto] >> nth=-1', `Instalamos ${peca}, a partir de R$ 70,00.`);
+    await p.click('#form-rapidas button[type=submit]');
+    await p.waitForSelector('#ok-rapidas:has-text("salvas")');
+    assert.ok(loja.config().rapidas.some((r) => r.palavras.includes(peca)));
+    assert.equal(loja.listarNaoEntendidas().filter((n) => n.texto === `tem ${peca}`).length, 0);
+    await p.click('#sub-respostas [data-sub-aba=info]');
+  });
+
+  await passo(`[${rotulo}] Resultados mostram números e gráfico; planilha e cópia baixam`, async () => {
+    await p.click('.abas [data-aba=resultados]');
+    await p.waitForSelector('#resultados .resumo-crm');
+    assert.ok(await p.locator('#resultados .coluna-barra').count() >= 7);
+    await p.waitForSelector('#resultados .ranking li');
+    await p.click('#periodo-resultados [data-dias="7"]');
+    await p.waitForFunction(() => document.querySelectorAll('#resultados .coluna-barra').length === 7);
+    await semRolagemLateral(p, largura);
+    await foto('resultados');
+    const [planilha] = await Promise.all([p.waitForEvent('download'), p.click('#baixar-planilha-2')]);
+    const csv = fs.readFileSync(await planilha.path(), 'utf8');
+    assert.match(csv, /"Nome";"Telefone";"Etapa"/);
+    assert.match(csv, new RegExp(ana));
+    const [copia] = await Promise.all([p.waitForEvent('download'), p.click('#baixar-copia')]);
+    const dados = JSON.parse(fs.readFileSync(await copia.path(), 'utf8'));
+    assert.ok(dados.tabelas.bikes.length >= 12);
   });
 
   await passo(`[${rotulo}] liga e desliga do robô no topo, por horário`, async () => {

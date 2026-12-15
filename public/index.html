@@ -48,7 +48,8 @@
       <button type="button" data-aba="conversas" class="ativa"><span class="icone"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg></span><span>Conversas</span><b class="contador" id="cont-conversas" hidden></b></button>
       <button type="button" data-aba="clientes"><span class="icone"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.8 3 2.6 3.5 5.2"/></svg></span><span>Clientes</span></button>
       <button type="button" data-aba="bikes"><span class="icone"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="16.5" r="3.5"/><circle cx="18.5" cy="16.5" r="3.5"/><path d="M5.5 16.5 9 9h6l3.5 7.5M9 9l3 7.5h-6.5M15 9l-1.5-3H11"/></svg></span><span>Bikes</span></button>
-      <button type="button" data-aba="respostas"><span class="icone"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5z"/><path d="M9 11h6M9 15h6M14 3v5h5"/></svg></span><span>Respostas</span></button>
+      <button type="button" data-aba="respostas"><span class="icone"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5z"/><path d="M9 11h6M9 15h6M14 3v5h5"/></svg></span><span>Respostas</span><b class="contador" id="cont-respostas" hidden></b></button>
+      <button type="button" data-aba="resultados"><span class="icone"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V4M4 20h16"/><path d="M8 16v-5M12 16V8M16 16v-3M20 16V6"/></svg></span><span>Resultados</span></button>
     </nav>
 
     <main>
@@ -70,7 +71,10 @@
       <section id="aba-clientes" class="aba" hidden>
         <div class="barra">
           <h2 class="titulo-secao">Clientes</h2>
-          <button type="button" class="botao primario" id="novo-cliente">+ Novo cliente</button>
+          <span class="botoes-barra">
+            <button type="button" class="botao" id="baixar-planilha">Baixar planilha</button>
+            <button type="button" class="botao primario" id="novo-cliente">+ Novo cliente</button>
+          </span>
         </div>
         <div class="resumo-crm" id="resumo-crm" aria-live="polite"></div>
         <div class="barra-busca">
@@ -98,6 +102,7 @@
           <button type="button" class="chip" data-sub-aba="palavras">Palavras-chave</button>
           <button type="button" class="chip" data-sub-aba="rapidas">Respostas rápidas</button>
           <button type="button" class="chip" data-sub-aba="menu">Menu</button>
+          <button type="button" class="chip" data-sub-aba="naoentendidas">Não entendidas <span id="cont-nao-entendidas"></span></button>
         </div>
         <div class="layout-respostas">
           <div class="col-config">
@@ -119,6 +124,7 @@
             <form id="form-palavras" class="cartao formulario" data-sub="palavras" hidden></form>
             <form id="form-rapidas" class="cartao formulario" data-sub="rapidas" hidden></form>
             <form id="form-menu" class="cartao formulario" data-sub="menu" hidden></form>
+            <div id="nao-entendidas" class="cartao formulario" data-sub="naoentendidas" hidden></div>
           </div>
           <aside class="cartao testar" aria-labelledby="titulo-testar">
             <h3 class="titulo-sub" id="titulo-testar">Testar o robô</h3>
@@ -132,6 +138,25 @@
             <div id="resultado-teste" aria-live="polite"></div>
           </aside>
         </div>
+      </section>
+      <section id="aba-resultados" class="aba" hidden>
+        <div class="barra">
+          <h2 class="titulo-secao">Resultados</h2>
+          <div class="chips" id="periodo-resultados" role="group" aria-label="Período">
+            <button type="button" class="chip" data-dias="7">7 dias</button>
+            <button type="button" class="chip ativo" data-dias="30">30 dias</button>
+            <button type="button" class="chip" data-dias="90">90 dias</button>
+          </div>
+        </div>
+        <div id="resultados"></div>
+        <section class="cartao formulario dados-loja" aria-labelledby="titulo-dados">
+          <h3 class="titulo-sub" id="titulo-dados">Seus dados</h3>
+          <p class="suave">Guarde uma cópia de tudo (bikes, clientes, conversas e respostas) de vez em quando, num pendrive ou no Google Drive.</p>
+          <div class="acoes">
+            <button type="button" class="botao" id="baixar-copia">Baixar cópia de segurança</button>
+            <button type="button" class="botao" id="baixar-planilha-2">Baixar planilha de clientes</button>
+          </div>
+        </section>
       </section>
     </main>
   </div>
