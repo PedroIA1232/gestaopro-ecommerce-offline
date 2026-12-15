@@ -781,23 +781,247 @@ function abrirCliente(id, { focar } = {}) {
   $('#ver-conversa')?.addEventListener('click', async () => { fecharModal(); trocarAba('conversas'); await abrirConversa(c.conversa_id); });
 }
 
-// ---------- Respostas ----------
+// ---------- Respostas: frases, palavras-chave, respostas rápidas, menu e teste ----------
+const GRUPOS_FRASES = [
+  ['Começo da conversa', [['saudacao', 'Apresentação', 'Vai antes da primeira resposta. {loja} vira o nome da loja.']]],
+  ['Perguntas para achar a bike', [
+    ['pergunta_uso', 'Para que vai usar', ''], ['pergunta_altura', 'Altura do cliente', ''],
+    ['pergunta_altura_crianca', 'Altura da criança', ''], ['pergunta_orcamento', 'Quanto quer investir', ''],
+    ['pergunta_aro', 'Preferência de aro', 'Só vai junto com outra pergunta, e uma vez.'],
+  ]],
+  ['Depois de mostrar bikes', [
+    ['oferta_fim', 'Fechamento da oferta', 'Vai logo depois das bikes.'],
+    ['depois_oferta', 'Resposta solta depois das bikes', 'Quando o cliente escreve algo que o robô não entende.'],
+  ]],
+  ['Quando o robô chama você (e para de responder)', [
+    ['chamar_fechar', 'Cliente quer fechar', ''], ['chamar_desconto', 'Cliente pede desconto', ''],
+    ['chamar_pessoa', 'Cliente quer falar com você', ''], ['chamar_audio', 'Cliente mandou áudio', ''],
+  ]],
+  ['Outras', [
+    ['nao_entendi', 'Não entendeu', 'Se o menu estiver ligado, o menu vai junto.'],
+    ['desistir', 'Cliente desistiu', ''],
+  ]],
+];
+const CATEGORIAS = [
+  ['Chamam você', [
+    ['fechar', 'Quer fechar a compra', 'quero comprar, vou levar, pode separar, fechou'],
+    ['desconto', 'Pede desconto', 'desconto, faz por, melhor preço, chorinho'],
+    ['pessoa', 'Quer falar com você', 'atendente, falar com o Pedro, é robô'],
+  ]],
+  ['Conversa', [
+    ['saudacao', 'Cumprimento', 'oi, olá, bom dia, e aí'],
+    ['desistir', 'Desistiu', 'vou pensar, deixa pra lá, não vou levar'],
+    ['seminova', 'Quer seminova ou usada', 'usada, seminova, segunda mão'],
+    ['mais_opcoes', 'Quer ver mais opções', 'tem outras, mais opções, outros modelos'],
+  ]],
+  ['Perguntas de informação (respondidas com a parte Informações)', [
+    ['entrega', 'Entrega', 'entrega, frete, envia'], ['garantia', 'Garantia', 'garantia'],
+    ['endereco', 'Endereço', 'endereço, onde fica, localização'], ['pagamento', 'Pagamento', 'pix, cartão, boleto, parcelar'],
+    ['horario', 'Horário', 'horário, que horas, abre, funciona'],
+  ]],
+  ['Tipo de bike', [
+    ['urbana', 'Cidade / passeio', 'cidade, trabalho, passeio, lazer'], ['mtb', 'Trilha (MTB)', 'trilha, mtb, montanha, terra'],
+    ['speed', 'Estrada (speed)', 'speed, estrada, road, asfalto'], ['infantil', 'Infantil', 'criança, filho, filha, infantil'],
+    ['eletrica', 'Elétrica', 'elétrica'],
+  ]],
+];
+const NOMES_INTENCAO = {
+  saudacao: 'cumprimento', procura: 'procura bike', info: 'pergunta de informação', fechar: 'quer fechar', desconto: 'pede desconto',
+  pessoa: 'quer falar com você', desistir: 'desistiu', seminova: 'seminova', mais_opcoes: 'mais opções', outro: 'nada reconhecido',
+};
+const NOMES_ACAO = {
+  perguntar: 'Faz perguntas', oferecer: 'Mostra bikes do cadastro', consultar: 'Põe em "A consultar"', responder: 'Responde',
+  chamar_pedro: 'Chama você e para de responder', nada: 'Não responde',
+};
+
+function abrirSubResposta(sub) {
+  tela.subResposta = sub;
+  $$('#sub-respostas [data-sub-aba]').forEach((b) => b.classList.toggle('ativo', b.dataset.subAba === sub));
+  $$('.col-config [data-sub]').forEach((f) => { f.hidden = f.dataset.sub !== sub; });
+}
+$('#sub-respostas').addEventListener('click', (e) => {
+  const sub = e.target.closest('[data-sub-aba]')?.dataset.subAba;
+  if (sub) abrirSubResposta(sub);
+});
+
 async function carregarRespostas() {
-  const r = await api('GET', '/api/respostas');
+  const [r, t] = await Promise.all([api('GET', '/api/respostas'), api('GET', '/api/robo/textos')]);
   const form = $('#form-respostas');
   for (const k of ['nome_loja', 'entrega', 'garantia', 'endereco', 'pagamento', 'horario']) form[k].value = r[k] ?? '';
   form.marcas_consulta.value = (r.marcas_consulta ?? []).join(', ');
+  tela.textosRobo = t;
+  desenharFrases(); desenharPalavras(); desenharRapidas(); desenharMenu();
+  abrirSubResposta(tela.subResposta ?? 'info');
 }
+const rodapeSalvar = (id, rotulo) => `<div class="acoes"><button class="botao primario" type="submit">${rotulo}</button><span class="ok" id="${id}" role="status"></span></div>`;
+function mostrarOk(id, texto) {
+  $(`#${id}`).textContent = texto;
+  setTimeout(() => { if ($(`#${id}`)) $(`#${id}`).textContent = ''; }, 2500);
+}
+
 $('#form-respostas').addEventListener('submit', async (e) => {
   e.preventDefault();
   const form = e.target;
   const dados = Object.fromEntries(['nome_loja', 'entrega', 'garantia', 'endereco', 'pagamento', 'horario', 'marcas_consulta'].map((k) => [k, form[k].value]));
   try {
     await api('POST', '/api/respostas', dados);
-    $('#ok-respostas').textContent = 'Respostas salvas';
-    setTimeout(() => { $('#ok-respostas').textContent = ''; }, 2500);
+    mostrarOk('ok-respostas', 'Respostas salvas');
     await atualizarEstado();
   } catch (err) { avisar(err.message); }
+});
+
+// Frases
+function desenharFrases() {
+  const { frases, frases_padrao: padrao } = tela.textosRobo;
+  $('#form-frases').innerHTML = `<h3 class="titulo-sub">Frases do robô</h3>
+    <p class="suave">Troque o jeito que o robô fala. Campo vazio usa a frase padrão (aparece em cinza). Preço e parcela não entram aqui: saem sempre do cadastro das bikes.</p>
+    ${GRUPOS_FRASES.map(([grupo, itens]) => `<fieldset class="grupo"><legend>${grupo}</legend>
+      ${itens.map(([k, rotulo, dica]) => `<label>${rotulo}${dica ? ` <small>${esc(dica)}</small>` : ''}
+        <textarea name="${k}" rows="2" placeholder="${esc(padrao[k])}">${esc(frases[k] ?? '')}</textarea></label>`).join('')}
+    </fieldset>`).join('')}
+    ${rodapeSalvar('ok-frases', 'Salvar frases')}`;
+}
+$('#form-frases').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const dados = Object.fromEntries($$('textarea', e.target).map((t) => [t.name, t.value]));
+  try { tela.textosRobo.frases = await api('POST', '/api/robo/frases', dados); mostrarOk('ok-frases', 'Frases salvas'); } catch (err) { avisar(err.message); }
+});
+
+// Palavras-chave
+function desenharPalavras() {
+  const { palavras } = tela.textosRobo;
+  $('#form-palavras').innerHTML = `<h3 class="titulo-sub">Palavras-chave</h3>
+    <p class="suave">O robô já reconhece as palavras em cinza. Acrescente as que seus clientes usam, separadas por vírgula. Acento e maiúscula não importam.</p>
+    ${CATEGORIAS.map(([grupo, itens]) => `<fieldset class="grupo"><legend>${grupo}</legend>
+      ${itens.map(([k, rotulo, ja]) => `<label>${rotulo} <small>Já reconhece: ${esc(ja)}…</small>
+        <input name="${k}" value="${esc((palavras[k] ?? []).join(', '))}" placeholder="Suas palavras, separadas por vírgula" autocomplete="off"></label>`).join('')}
+    </fieldset>`).join('')}
+    ${rodapeSalvar('ok-palavras', 'Salvar palavras')}`;
+}
+$('#form-palavras').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const dados = Object.fromEntries($$('input', e.target).map((i) => [i.name, i.value]));
+  try { tela.textosRobo.palavras = await api('POST', '/api/robo/palavras', dados); desenharPalavras(); mostrarOk('ok-palavras', 'Palavras salvas'); } catch (err) { avisar(err.message); }
+});
+
+// Respostas rápidas
+function itemRapida(r, i) {
+  return `<fieldset class="item-lista" data-item="${i}"><legend>Resposta ${i + 1}</legend>
+    <label>Se o cliente escrever <small>Uma ou mais palavras, separadas por vírgula</small>
+      <input name="palavras" value="${esc((r.palavras ?? []).join(', '))}" placeholder="Ex.: capacete, capacetes" autocomplete="off"></label>
+    <label>O robô responde <textarea name="texto" rows="3" placeholder="Ex.: Temos capacetes a partir de R$ 89,90. Quer ver?">${esc(r.texto ?? '')}</textarea></label>
+    <div class="linha-acoes">
+      <label class="interruptor"><input type="checkbox" name="chamar_pedro" ${r.chamar_pedro ? 'checked' : ''}> Depois disso, chamar o Pedro</label>
+      <button type="button" class="botao pequeno perigo" data-remover="${i}">Remover</button>
+    </div>
+  </fieldset>`;
+}
+function lerRapidas() {
+  return $$('#form-rapidas [data-item]').map((f) => ({ palavras: $('[name=palavras]', f).value, texto: $('[name=texto]', f).value, chamar_pedro: $('[name=chamar_pedro]', f).checked }));
+}
+function desenharRapidas(lista = tela.textosRobo.rapidas) {
+  $('#form-rapidas').innerHTML = `<h3 class="titulo-sub">Respostas rápidas</h3>
+    <p class="suave">Se o cliente escrever uma destas palavras, o robô manda o seu texto. Se o cliente também pedir bike, o robô responde e continua o atendimento. Marcando "chamar o Pedro", o robô manda o texto e passa a conversa para você.</p>
+    <div class="lista-itens">${lista.length ? lista.map(itemRapida).join('') : '<p class="vazio pequeno">Nenhuma ainda. Ex.: capacete, oficina, troca de bike, aluguel.</p>'}</div>
+    <button type="button" class="botao" id="nova-rapida">+ Nova resposta rápida</button>
+    ${rodapeSalvar('ok-rapidas', 'Salvar respostas rápidas')}`;
+}
+$('#form-rapidas').addEventListener('click', (e) => {
+  if (e.target.closest('#nova-rapida')) {
+    const lista = [...lerRapidas(), { palavras: [], texto: '', chamar_pedro: false }];
+    desenharRapidas(lista.map((r) => ({ ...r, palavras: typeof r.palavras === 'string' ? [r.palavras].filter(Boolean) : r.palavras })));
+    $$('#form-rapidas [name=palavras]').at(-1).focus();
+  }
+  const rem = e.target.closest('[data-remover]')?.dataset.remover;
+  if (rem !== undefined) {
+    const lista = lerRapidas().map((r) => ({ ...r, palavras: [r.palavras].filter(Boolean) }));
+    lista.splice(Number(rem), 1);
+    desenharRapidas(lista);
+  }
+});
+$('#form-rapidas').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    tela.textosRobo.rapidas = await api('POST', '/api/robo/rapidas', { lista: lerRapidas() });
+    desenharRapidas();
+    mostrarOk('ok-rapidas', 'Respostas rápidas salvas');
+  } catch (err) { avisar(err.message); }
+});
+
+// Menu
+function itemMenu(o, i) {
+  const acoes = tela.textosRobo.acoes_menu;
+  return `<fieldset class="item-lista" data-item="${i}"><legend>Opção ${i + 1}</legend>
+    <div class="grade-campos">
+      <label>Nome da opção <input name="rotulo" value="${esc(o.rotulo ?? '')}" placeholder="Ex.: Quero uma bike nova" autocomplete="off"></label>
+      <label>Ao escolher <select name="acao">${Object.entries(acoes).map(([k, v]) => `<option value="${k}" ${k === o.acao ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label class="inteiro campo-texto-menu" ${o.acao === 'texto' ? '' : 'hidden'}>Texto da resposta <textarea name="texto" rows="2">${esc(o.texto ?? '')}</textarea></label>
+    </div>
+    <div class="linha-acoes"><span></span><button type="button" class="botao pequeno perigo" data-remover="${i}">Remover</button></div>
+  </fieldset>`;
+}
+function lerMenu() {
+  const f = $('#form-menu');
+  return {
+    ativo: f.ativo.checked, abertura: f.abertura.value,
+    opcoes: $$('[data-item]', f).map((o) => ({ rotulo: $('[name=rotulo]', o).value, acao: $('[name=acao]', o).value, texto: $('[name=texto]', o).value })),
+  };
+}
+function previaMenu(m) {
+  const linhas = [m.abertura || '', ...m.opcoes.map((o, i) => `*${i + 1}* - ${o.rotulo || '…'}`)];
+  return negrito(linhas.join('\n'));
+}
+function desenharMenu(m = tela.textosRobo.menu) {
+  $('#form-menu').innerHTML = `<h3 class="titulo-sub">Menu de opções</h3>
+    <p class="suave">Com o menu ligado, o robô manda as opções no primeiro "oi" e quando o cliente escreve "menu". O cliente responde só com o número. Quem já chega pedindo bike não recebe o menu.</p>
+    <label class="interruptor"><input type="checkbox" name="ativo" ${m.ativo ? 'checked' : ''}> Menu ligado</label>
+    <label>Frase antes das opções <input name="abertura" value="${esc(m.abertura)}" autocomplete="off"></label>
+    <div class="lista-itens">${m.opcoes.map(itemMenu).join('')}</div>
+    <button type="button" class="botao" id="nova-opcao" ${m.opcoes.length >= 9 ? 'disabled' : ''}>+ Nova opção</button>
+    <div class="bloco-previa"><span class="pequeno suave">Como o cliente vê:</span><div class="bolha robo previa-menu" id="previa-menu"><div class="texto">${previaMenu(m)}</div></div></div>
+    ${rodapeSalvar('ok-menu', 'Salvar menu')}`;
+}
+$('#form-menu').addEventListener('input', (e) => {
+  if (e.target.name === 'acao') e.target.closest('[data-item]').querySelector('.campo-texto-menu').hidden = e.target.value !== 'texto';
+  $('#previa-menu .texto').innerHTML = previaMenu(lerMenu());
+});
+$('#form-menu').addEventListener('change', (e) => {
+  if (e.target.name === 'acao') e.target.closest('[data-item]').querySelector('.campo-texto-menu').hidden = e.target.value !== 'texto';
+});
+$('#form-menu').addEventListener('click', (e) => {
+  const m = lerMenu();
+  if (e.target.closest('#nova-opcao')) { m.opcoes.push({ rotulo: '', acao: 'bikes', texto: '' }); desenharMenu(m); $$('#form-menu [name=rotulo]').at(-1).focus(); }
+  const rem = e.target.closest('[data-remover]')?.dataset.remover;
+  if (rem !== undefined) { m.opcoes.splice(Number(rem), 1); desenharMenu(m); }
+});
+$('#form-menu').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try { tela.textosRobo.menu = await api('POST', '/api/robo/menu', lerMenu()); desenharMenu(); mostrarOk('ok-menu', 'Menu salvo'); } catch (err) { avisar(err.message); }
+});
+
+// Testar
+$('#form-testar').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const caixa = $('#resultado-teste');
+  try {
+    const r = await api('POST', '/api/robo/testar', { texto: $('#texto-testar').value, primeira: $('#testar-primeira').checked });
+    const c = r.classificacao;
+    const entendeu = [
+      ...c.intencoes.filter((x) => x !== 'info' && !(x === 'outro' && (r.extras.respostas.length || r.extras.chamarPedro || r.extras.mostrarMenu))).map((x) => NOMES_INTENCAO[x] ?? x),
+      r.extras.mostrarMenu && 'pediu o menu',
+      ...c.info.map((x) => `pergunta: ${x}`),
+      c.uso && `tipo: ${TIPOS[c.uso] ?? c.uso}`,
+      c.altura_cm && `altura: ${(c.altura_cm / 100).toFixed(2).replace('.', ',')} m`,
+      c.aro && `aro ${c.aro}`,
+      Number.isInteger(c.orcamento_centavos) && `até ${reais(c.orcamento_centavos)}`,
+      c.marca && `marca: ${c.marca}`,
+      r.extras.respostas.length && 'resposta rápida',
+      r.extras.chamarPedro && 'resposta rápida (chama você)',
+    ].filter(Boolean);
+    caixa.innerHTML = `<div class="entendeu"><b>Entendeu:</b> ${entendeu.map((x) => `<span class="selo">${esc(x)}</span>`).join(' ')}</div>
+      <div class="acao-teste ${r.acao === 'chamar_pedro' ? 'chama' : ''}"><b>O robô:</b> ${esc(NOMES_ACAO[r.acao] ?? r.acao)}</div>
+      <div class="bolhas-teste">${r.mensagens.map((m) => `<div class="bolha robo"><div class="texto">${negrito(m.texto)}</div>${m.fotos?.length ? `<div class="pequeno suave">+ ${m.fotos.length} foto(s)</div>` : ''}</div>`).join('')}</div>`;
+  } catch (err) { caixa.innerHTML = `<p class="erro">${esc(err.message)}</p>`; }
 });
 
 // ---------- Atualização automática ----------

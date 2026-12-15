@@ -268,6 +268,26 @@ button.medida:hover { background: var(--asfalto-2); }
 .atalhos-data { display: flex; flex-wrap: wrap; gap: 6px; }
 .atalhos-data .chip { min-height: 34px; padding: 4px 12px; font-size: 14px; }
 
+/* Respostas do robô: partes à esquerda, teste ao lado */
+.layout-respostas { display: grid; gap: 16px; align-items: start; }
+.col-config .formulario { max-width: none; }
+.titulo-sub { font-size: 24px; margin: 0; }
+.escondido { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+fieldset.grupo, fieldset.item-lista { border: 1px solid var(--linha); border-radius: 8px; padding: 12px 14px 14px; margin: 0; display: grid; gap: 12px; }
+fieldset.grupo legend, fieldset.item-lista legend { font-family: var(--estreita); font-weight: 700; font-size: 19px; padding: 0 6px; }
+fieldset.item-lista { background: #fafbfb; }
+.lista-itens { display: grid; gap: 12px; }
+.testar { padding: 16px; display: grid; gap: 10px; border-top: 4px solid var(--refletivo); }
+.testar p { margin: 0; }
+.linha-testar { display: flex; gap: 8px; }
+.linha-testar input { flex: 1; }
+.entendeu { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 15px; }
+.acao-teste { font-size: 15px; padding: 6px 10px; border-radius: 6px; background: var(--aluminio); }
+.acao-teste.chama { background: var(--freio-claro); color: var(--freio); }
+.bolhas-teste { display: grid; gap: 6px; background: #efe9df; padding: 10px; border-radius: 8px; }
+.bolhas-teste .bolha, .previa-menu { max-width: 100%; }
+.bloco-previa { display: grid; gap: 4px; justify-items: start; background: #efe9df; padding: 10px; border-radius: 8px; }
+
 @media (min-width: 900px) {
   .topo { display: flex; align-items: center; gap: 20px; padding: 10px 24px; }
   .topo-linha { display: contents; }
@@ -286,6 +306,8 @@ button.medida:hover { background: var(--asfalto-2); }
   .mensagens { max-height: none; }
   .voltar { display: none !important; }
   .resumo-crm { grid-template-columns: repeat(4, 1fr); }
+  .layout-respostas { grid-template-columns: minmax(0, 1fr) 380px; }
+  .testar { position: sticky; top: 12px; }
   .medida { border-top: 0 !important; border-left: 1px solid #3d434c !important; padding: 12px 18px; }
   .medida:first-child { border-left: 0 !important; }
   .dica-arrastar { display: block; }
@@ -307,3 +329,4 @@ button.medida:hover { background: var(--asfalto-2); }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+#form-frases textarea::placeholder, #form-palavras input::placeholder { color: #7a838b; font-style: italic; }

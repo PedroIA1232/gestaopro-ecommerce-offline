@@ -1,8 +1,14 @@
+import { MENU_PADRAO } from './personalizado.js';
+
 export const ETAPAS = ['Novo', 'Escolhendo', 'Negociando', 'Vendido', 'Perdido'];
 
 export const CONFIG_PADRAO = {
   robo: { modo: 'ligado', inicio: '18:00', fim: '08:00' },
   respostas: { nome_loja: '', entrega: '', garantia: '', endereco: '', pagamento: '', horario: '' },
+  frases: {},
+  palavras: {},
+  rapidas: [],
+  menu: MENU_PADRAO,
   marcas_consulta: ['Scott', 'OGGI', 'Trek', 'Caloi', 'Specialized', 'Cannondale', 'Giant'],
 };
 

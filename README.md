@@ -25,6 +25,16 @@ Os dados ficam em `data/loja.db` (fora do git).
 
 O leitor de mensagens padrão é por palavras-chave (`src/core/interpretar.js`). A IA (`src/ia/leitor.js`) gera a mesma classificação, conferida por `validarClassificacao`; se falhar, a conversa vai para o Pedro. Ela só liga com `IA_LIGADA=sim` e uma chave no `.env` (é paga; ver `.env.example`). `node scripts/avaliar-ia.js` compara os leitores nos casos de `test/casos-ia.json` (com `--ia` usa a IA e custa centavos).
 
+## Respostas do robô (sem IA)
+Aba Respostas, cinco partes:
+- **Informações**: entrega, garantia, endereço, pagamento, horário e marcas sob consulta.
+- **Frases do robô**: cada fala do robô; campo vazio usa a frase padrão. `{loja}` vira o nome da loja.
+- **Palavras-chave**: palavras extras por assunto (somam às que o robô já conhece).
+- **Respostas rápidas**: "se o cliente escrever X, responda Y", com opção de chamar o Pedro.
+- **Menu**: opções numeradas no primeiro "oi" e quando o cliente escreve "menu".
+- **Testar o robô**: mostra o que o robô entenderia e responderia, sem enviar nada.
+Código em `src/core/personalizado.js` (aplicado depois da leitura, vale com ou sem IA).
+
 ## CRM (aba Clientes)
 - Resumo no topo: em andamento, para retornar hoje, parados há 3+ dias e vendido no mês. Clicar em "retornar" ou "parados" filtra.
 - "+ Novo cliente" para quem chegou por fora do WhatsApp; o telefone vira o formato do WhatsApp e, se a pessoa chamar depois, cai no mesmo cadastro.

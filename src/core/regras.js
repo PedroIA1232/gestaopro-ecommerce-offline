@@ -7,6 +7,7 @@ import { textoBike, tamanhoPorAltura, arosInfantis, nomeBike, TIPOS } from './bi
 import { formatarReais } from './dinheiro.js';
 import { NOMES_INFO } from './config.js';
 import { normalizar } from './interpretar.js';
+import { frasesDoRobo, textoMenu } from './personalizado.js';
 
 const MAX_OFERTAS = 3;
 
@@ -56,31 +57,34 @@ export function escolherBikes(bikes, perfil, { excluir = [], seminova = false } 
     .slice(0, MAX_OFERTAS);
 }
 
-function perguntasQueFaltam(p) {
+function perguntasQueFaltam(p, f) {
   const q = [];
-  if (!p.uso) q.push('Vai usar a bike para quê? Cidade/passeio, trilha, estrada ou é para criança?');
-  if (!p.altura_cm) q.push(p.uso === 'infantil' ? 'Qual a altura da criança?' : 'Qual a sua altura? Assim eu acerto o tamanho do quadro.');
-  if (!p.orcamento_centavos) q.push('Até quanto você pretende investir?');
+  if (!p.uso) q.push(f.pergunta_uso);
+  if (!p.altura_cm) q.push(p.uso === 'infantil' ? f.pergunta_altura_crianca : f.pergunta_altura);
+  if (!p.orcamento_centavos) q.push(f.pergunta_orcamento);
   // O aro é opcional: só pergunta junto com outra coisa que falte, e uma vez só.
   if (q.length && !p.aro && !p.perguntou_aro && p.uso !== 'infantil' && p.uso !== 'speed') {
-    q.push('Tem preferência de aro (26, 27,5 ou 29)? Se não souber, tudo bem.');
+    q.push({ aro: true, texto: f.pergunta_aro });
   }
   return q;
 }
 
 function textoPerguntas(q) {
-  if (q.length === 1) return q[0];
-  return `Para eu te indicar a bike certa, me conta:\n${q.map((x, i) => `${i + 1}. ${x}`).join('\n')}`;
+  const t = q.map((x) => (typeof x === 'string' ? x : x.texto));
+  if (t.length === 1) return t[0];
+  return `Para eu te indicar a bike certa, me conta:\n${t.map((x, i) => `${i + 1}. ${x}`).join('\n')}`;
 }
 
 const msg = (texto, fotos = []) => ({ texto, fotos });
 
 export function decidir({
   classificacao: c, perfil: anterior = {}, bikes = [], config, primeiraResposta = false,
-  ofertadas = [], temAudio = false, consultaPendente = null,
+  ofertadas = [], temAudio = false, consultaPendente = null, extras = {},
 }) {
   const nomeLoja = config?.respostas?.nome_loja?.trim() || 'loja';
-  const intro = primeiraResposta ? `Olá! Sou o assistente virtual da ${nomeLoja}. ` : '';
+  const f = frasesDoRobo(config?.frases);
+  const menu = config?.menu?.ativo && config.menu.opcoes?.length ? config.menu : null;
+  const intro = primeiraResposta ? `${f.saudacao.replaceAll('{loja}', nomeLoja)} ` : '';
   const perfil = mesclarPerfil(anterior, c);
   const it = new Set(c?.intencoes ?? []);
   const r = {
@@ -93,12 +97,7 @@ export function decidir({
     : it.has('desconto') ? 'desconto'
     : it.has('pessoa') ? 'pessoa' : null;
   if (motivoPedro) {
-    const textos = {
-      audio: 'Recebi seu áudio! Vou chamar o Pedro para ouvir e te responder por aqui.',
-      fechar: 'Que ótimo! Vou chamar o Pedro para finalizar com você. Ele responde por aqui em breve.',
-      desconto: 'Condição de preço quem vê é o Pedro. Já chamei ele, e ele te responde por aqui em breve.',
-      pessoa: 'Claro! Já chamei o Pedro, e ele te responde por aqui em breve.',
-    };
+    const textos = { audio: f.chamar_audio, fechar: f.chamar_fechar, desconto: f.chamar_desconto, pessoa: f.chamar_pessoa };
     const alertas = {
       audio: 'mandou um áudio', fechar: 'quer fechar a compra', desconto: 'pediu desconto', pessoa: 'pediu para falar com você',
     };
@@ -109,8 +108,26 @@ export function decidir({
     return r;
   }
 
+  // 1b) Resposta rápida que o Pedro marcou como "chamar o Pedro".
+  if (extras.chamarPedro) {
+    r.acao = 'chamar_pedro';
+    r.motivo = 'resposta_rapida';
+    r.mensagens.push(msg(intro + extras.chamarPedro.texto));
+    r.alerta = `escreveu "${extras.chamarPedro.palavra}"`;
+    return r;
+  }
+
+  // 1c) Menu: no primeiro contato sem pedido, ou quando o cliente pede "menu".
+  const semPedido = (c?.intencoes ?? []).every((x) => x === 'saudacao' || x === 'outro')
+    && !(c?.info ?? []).length && !(extras.respostas ?? []).length;
+  if (menu && semPedido && (extras.mostrarMenu || primeiraResposta)) {
+    r.acao = 'responder';
+    r.mensagens.push(msg(intro + textoMenu(menu)));
+    return r;
+  }
+
   // 2) Perguntas de informação: resposta sai do painel; o que não está lá fica para o Pedro.
-  const partesInfo = [];
+  const partesInfo = [...(extras.respostas ?? [])];
   const semResposta = [];
   for (const k of c?.info ?? []) {
     const texto = config?.respostas?.[k]?.trim();
@@ -127,7 +144,7 @@ export function decidir({
   // 3) Desistência: responde com educação e não insiste.
   if (it.has('desistir') && !querBike) {
     r.acao = 'responder';
-    r.mensagens.push(msg(intro + [...partesInfo, 'Tudo bem! Se mudar de ideia ou quiser ver outras opções, é só chamar.'].join('\n\n')));
+    r.mensagens.push(msg(intro + [...partesInfo, f.desistir].join('\n\n')));
     return r;
   }
 
@@ -150,21 +167,21 @@ export function decidir({
   // 6) Seminova: mostra as que tem, com fotos reais e estado.
   if (perfil.seminova && querBike) {
     const lista = escolherBikes(bikes, perfil, { excluir: ofertadas, seminova: true });
-    if (lista.length) return oferecer(r, lista, prefixo, `Tenho ${lista.length === 1 ? 'esta seminova' : 'estas seminovas'}:`, true);
+    if (lista.length) return oferecer(r, lista, prefixo, `Tenho ${lista.length === 1 ? 'esta seminova' : 'estas seminovas'}:`, true, f);
     return consultar(r, perfil, prefixo, consultaPendente, 'No momento não tenho seminova com esse perfil.');
   }
 
   // 7) Procura de bike nova.
   if (querBike || it.has('saudacao') || primeiraResposta) {
-    const faltam = perguntasQueFaltam(perfil);
+    const faltam = perguntasQueFaltam(perfil, f);
     if (faltam.length) {
-      if (faltam.some((q) => q.includes('aro'))) perfil.perguntou_aro = true;
+      if (faltam.some((q) => q.aro)) perfil.perguntou_aro = true;
       r.acao = 'perguntar';
       r.mensagens.push(msg(prefixo + textoPerguntas(faltam)));
       return r;
     }
     const lista = escolherBikes(bikes, perfil, { excluir: it.has('mais_opcoes') ? ofertadas : [] });
-    if (lista.length) return oferecer(r, lista, prefixo, lista.length === 1 ? 'Separei esta opção para você:' : `Separei ${lista.length} opções para você:`);
+    if (lista.length) return oferecer(r, lista, prefixo, lista.length === 1 ? 'Separei esta opção para você:' : `Separei ${lista.length} opções para você:`, false, f);
     if (it.has('mais_opcoes') && ofertadas.length) {
       return consultar(r, perfil, prefixo, consultaPendente, 'Cadastradas para esse perfil eram só essas.');
     }
@@ -173,20 +190,19 @@ export function decidir({
 
   // 8) Qualquer outra coisa.
   r.acao = 'responder';
-  const fala = ofertadas.length
-    ? 'Se quiser fechar alguma delas ou tirar uma dúvida de preço, é só dizer que eu chamo o Pedro.'
-    : 'Não entendi bem. Você está procurando uma bike? Me conta para que vai usar e eu te ajudo.';
+  const fala = ofertadas.length ? f.depois_oferta
+    : menu ? `${f.nao_entendi}\n\n${textoMenu(menu)}` : f.nao_entendi;
   r.mensagens.push(msg(prefixo + fala));
   return r;
 }
 
-function oferecer(r, lista, prefixo, abertura, todasFotos = false) {
+function oferecer(r, lista, prefixo, abertura, todasFotos = false, f = frasesDoRobo()) {
   r.acao = 'oferecer';
   r.ofertadas = lista.map((b) => b.id);
   r.avancarEtapa = true;
   r.mensagens.push(msg(prefixo + abertura));
   for (const b of lista) r.mensagens.push(msg(textoBike(b), todasFotos ? b.fotos.slice(0, 4) : b.fotos.slice(0, 1)));
-  r.mensagens.push(msg('Gostou de alguma? Se quiser fechar, eu chamo o Pedro para finalizar com você.'));
+  r.mensagens.push(msg(f.oferta_fim));
   return r;
 }
 

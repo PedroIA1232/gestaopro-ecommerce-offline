@@ -6,6 +6,7 @@ O dono é o Pedro. Ele vende bikes pelo WhatsApp e não é programador: fale em 
 Etapas 1 a 4 do plano prontas e testadas (15/12/2026): regras do robô, dados e CRM, painel e simulador.
 Etapa 5 (IA) construída em `src/ia/leitor.js`, mas **desligada** (`IA_LIGADA=nao`): Pedro escolheu o modelo do meio (Sonnet 5.5, ~US$ 8/mês). Falta criar a conta/chave para ligar.
 CRM ampliado: cadastro manual de cliente, busca, arrastar entre etapas, próximo contato, valor da venda e resumo do mês.
+Aba Respostas configura frases, palavras-chave, respostas rápidas e menu numerado (sem IA), com caixa de teste.
 WhatsApp e servidor ainda **não** foram ligados. Sem IA, o leitor é por palavras-chave.
 Demonstração privada no navegador: https://claude.ai/artifact/LT4PM2xWDrzdtGbEKvd23y (senha demo123).
 Antes de mexer, rode `npm test` e `npm run test:painel`. Veja o README.

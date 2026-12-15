@@ -91,8 +91,18 @@
       </section>
 
       <section id="aba-respostas" class="aba" hidden>
-        <form id="form-respostas" class="cartao formulario">
-          <h2 class="titulo-secao">Respostas do robô</h2>
+        <div class="barra"><h2 class="titulo-secao">Respostas do robô</h2></div>
+        <div class="chips" id="sub-respostas" role="group" aria-label="Partes">
+          <button type="button" class="chip ativo" data-sub-aba="info">Informações</button>
+          <button type="button" class="chip" data-sub-aba="frases">Frases do robô</button>
+          <button type="button" class="chip" data-sub-aba="palavras">Palavras-chave</button>
+          <button type="button" class="chip" data-sub-aba="rapidas">Respostas rápidas</button>
+          <button type="button" class="chip" data-sub-aba="menu">Menu</button>
+        </div>
+        <div class="layout-respostas">
+          <div class="col-config">
+        <form id="form-respostas" class="cartao formulario" data-sub="info">
+          <h3 class="titulo-sub">Informações da loja</h3>
           <p class="suave">O robô só fala o que está aqui. Campo vazio = o robô passa a pergunta para você.</p>
           <label>Nome da loja <small>O robô se apresenta como "assistente virtual da …"</small>
             <input name="nome_loja" maxlength="80"></label>
@@ -105,6 +115,23 @@
             <input name="marcas_consulta"></label>
           <div class="acoes"><button class="botao primario" type="submit">Salvar respostas</button><span class="ok" id="ok-respostas" role="status"></span></div>
         </form>
+            <form id="form-frases" class="cartao formulario" data-sub="frases" hidden></form>
+            <form id="form-palavras" class="cartao formulario" data-sub="palavras" hidden></form>
+            <form id="form-rapidas" class="cartao formulario" data-sub="rapidas" hidden></form>
+            <form id="form-menu" class="cartao formulario" data-sub="menu" hidden></form>
+          </div>
+          <aside class="cartao testar" aria-labelledby="titulo-testar">
+            <h3 class="titulo-sub" id="titulo-testar">Testar o robô</h3>
+            <p class="suave pequeno">Escreva como se fosse um cliente. Nada é enviado nem gravado. Usa o que já está salvo.</p>
+            <form id="form-testar" class="linha-testar">
+              <label class="escondido" for="texto-testar">Mensagem de teste</label>
+              <input id="texto-testar" placeholder="Ex.: vocês entregam?" autocomplete="off">
+              <button type="submit" class="botao primario">Testar</button>
+            </form>
+            <label class="interruptor pequeno"><input type="checkbox" id="testar-primeira" checked> Primeira mensagem do cliente</label>
+            <div id="resultado-teste" aria-live="polite"></div>
+          </aside>
+        </div>
       </section>
     </main>
   </div>

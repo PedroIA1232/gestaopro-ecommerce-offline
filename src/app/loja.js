@@ -7,6 +7,10 @@ import { validarBike, textoBike } from '../core/bikes.js';
 import { roboLigado, lerHora, dataEmSaoPaulo, dataValida } from '../core/horario.js';
 import { CONFIG_PADRAO, ETAPAS } from '../core/config.js';
 import { ErroDuplicado } from '../dados/esquema.js';
+import {
+  aplicarPersonalizacao, validarFrases, validarPalavras, validarRapidas, validarMenu,
+  FRASES_PADRAO, MENU_PADRAO, CATEGORIAS_PALAVRAS, ACOES_MENU,
+} from '../core/personalizado.js';
 
 export class ErroUsuario extends Error {
   constructor(mensagem, status = 400) { super(mensagem); this.status = status; }
@@ -29,8 +33,24 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
     return valor;
   }
   function config() {
-    return { robo: lerConfig('robo'), respostas: lerConfig('respostas'), marcas_consulta: lerConfig('marcas_consulta') };
+    return {
+      robo: lerConfig('robo'), respostas: lerConfig('respostas'), marcas_consulta: lerConfig('marcas_consulta'),
+      frases: lerConfig('frases'), palavras: lerConfig('palavras'), rapidas: lerConfig('rapidas'), menu: lerConfig('menu'),
+    };
   }
+  // Tudo o que a aba "Robô" do painel edita, com os padrões para mostrar.
+  function textosDoRobo() {
+    const c = config();
+    return {
+      frases: c.frases, frases_padrao: FRASES_PADRAO, palavras: c.palavras, categorias: Object.keys(CATEGORIAS_PALAVRAS),
+      rapidas: c.rapidas, menu: c.menu, acoes_menu: ACOES_MENU,
+    };
+  }
+  const comErroDeUsuario = (fn) => { try { return fn(); } catch (e) { throw new ErroUsuario(e.message); } };
+  const salvarFrases = (dados) => gravarConfig('frases', validarFrases(dados ?? {}));
+  const salvarPalavras = (dados) => gravarConfig('palavras', validarPalavras(dados ?? {}));
+  const salvarRapidas = (lista) => gravarConfig('rapidas', comErroDeUsuario(() => validarRapidas(lista)));
+  const salvarMenu = (dados) => gravarConfig('menu', comErroDeUsuario(() => validarMenu(dados ?? {})));
   function salvarRobo(dados) {
     const atual = lerConfig('robo');
     const novo = { ...atual, ...dados };
@@ -174,9 +194,10 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
       if (entradasNaoLidas(conv).some((m) => m.id > ultimoId)) return { acao: 'adiado' };
 
       const consultaPendente = banco.listar('consultas', { conversa_id: id, status: 'pendente' })[0] ?? null;
+      const p = aplicarPersonalizacao(classificacao, textos, cfg);
       const d = decidir({
-        classificacao, perfil: conv.perfil, bikes, config: cfg, primeiraResposta: !conv.apresentou,
-        ofertadas: conv.ofertadas, temAudio, consultaPendente,
+        classificacao: p.classificacao, perfil: conv.perfil, bikes, config: cfg, primeiraResposta: !conv.apresentou,
+        ofertadas: conv.ofertadas, temAudio, consultaPendente, extras: p.extras,
       });
 
       banco.atualizar('conversas', id, {
@@ -395,6 +416,20 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
     return true;
   }
 
+  // Caixa "Testar" do painel: mostra o que o robô entenderia e responderia, sem gravar nem enviar nada.
+  async function testarMensagem({ texto, primeira = true } = {}) {
+    const t = String(texto ?? '').trim().slice(0, 1000);
+    if (!t) throw new ErroUsuario('Escreva uma mensagem para testar.');
+    const cfg = config();
+    const bikes = banco.listar('bikes');
+    const marcas = [...new Set([...cfg.marcas_consulta, ...bikes.map((b) => b.marca)])];
+    const v = validarClassificacao(await interpretar([t], { marcas, perfil: {}, historico: [] }));
+    if (!v.ok) throw new ErroUsuario(`O robô não entendeu (${v.erro}).`);
+    const p = aplicarPersonalizacao(v.valor, [t], cfg);
+    const d = decidir({ classificacao: p.classificacao, perfil: {}, bikes, config: cfg, primeiraResposta: Boolean(primeira), extras: p.extras });
+    return { classificacao: p.classificacao, extras: p.extras, acao: d.acao, alerta: d.alerta, mensagens: d.mensagens };
+  }
+
   function estado() {
     return {
       robo: lerConfig('robo'), robo_ligado_agora: roboLigadoAgora(),
@@ -412,5 +447,6 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
     ligarRoboNaConversa, listarConversas, obterConversa, listarBikes, salvarBike, removerBike,
     listarConsultas, enviarConsulta, cancelarConsulta, listarClientes, criarCliente, atualizarCliente, removerCliente, resumoCrm,
     listarAlertas, marcarAlertaLido, criarAlerta, config, salvarRobo, salvarRespostas, salvarMarcasConsulta, estado,
+    textosDoRobo, salvarFrases, salvarPalavras, salvarRapidas, salvarMenu, testarMensagem,
   };
 }

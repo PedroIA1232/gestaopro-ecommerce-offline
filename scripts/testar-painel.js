@@ -278,6 +278,66 @@ async function rodar(largura, altura, rotulo) {
     await foto('respostas');
   });
 
+  await passo(`[${rotulo}] Frases: troca a apresentação e o teste mostra a frase nova`, async () => {
+    await p.click('#sub-respostas [data-sub-aba=frases]');
+    await p.fill('#form-frases [name=saudacao]', `Fala, aqui é o robô da {loja} (${rotulo}).`);
+    await p.click('#form-frases button[type=submit]');
+    await p.waitForSelector('#ok-frases:has-text("salvas")');
+    await p.fill('#texto-testar', 'oi');
+    await p.click('#form-testar button[type=submit]');
+    await p.waitForSelector(`#resultado-teste .bolha:has-text("Fala, aqui é o robô da")`);
+    await semRolagemLateral(p, largura);
+    await foto('frases');
+    // apagar o campo volta para a frase padrão
+    await p.fill('#form-frases [name=saudacao]', '');
+    await p.click('#form-frases button[type=submit]');
+    await p.waitForFunction(() => document.querySelector('#ok-frases')?.textContent.includes('salvas'));
+    assert.equal(loja.config().frases.saudacao, undefined);
+  });
+
+  await passo(`[${rotulo}] Palavras-chave: "bora fechar" passa a chamar o Pedro`, async () => {
+    await p.click('#sub-respostas [data-sub-aba=palavras]');
+    await p.fill('#form-palavras [name=fechar]', 'bora fechar, manda o pix');
+    await p.click('#form-palavras button[type=submit]');
+    await p.waitForSelector('#ok-palavras:has-text("salvas")');
+    await p.fill('#texto-testar', 'bora fechar então');
+    await p.click('#form-testar button[type=submit]');
+    await p.waitForSelector('#resultado-teste .acao-teste.chama');
+  });
+
+  await passo(`[${rotulo}] Respostas rápidas: capacete responde o texto do Pedro`, async () => {
+    await p.click('#sub-respostas [data-sub-aba=rapidas]');
+    if (!(await p.isVisible('#form-rapidas [data-item="0"]'))) await p.click('#nova-rapida');
+    await p.fill('#form-rapidas [data-item="0"] [name=palavras]', 'capacete, capacetes');
+    await p.fill('#form-rapidas [data-item="0"] [name=texto]', 'Temos capacetes a partir de R$ 89,90.');
+    await p.click('#form-rapidas button[type=submit]');
+    await p.waitForSelector('#ok-rapidas:has-text("salvas")');
+    await p.fill('#texto-testar', 'vende capacete?');
+    await p.click('#form-testar button[type=submit]');
+    await p.waitForSelector('#resultado-teste .bolha:has-text("a partir de R$ 89,90")');
+    await foto('rapidas');
+  });
+
+  await passo(`[${rotulo}] Menu: liga, cliente diz "oi" e escolhe "2" no simulador`, async () => {
+    await p.click('#sub-respostas [data-sub-aba=menu]');
+    await p.check('#form-menu [name=ativo]');
+    await p.waitForSelector('#previa-menu:has-text("1")');
+    await p.click('#form-menu button[type=submit]');
+    await p.waitForSelector('#ok-menu:has-text("salvo")');
+    assert.equal(loja.config().menu.ativo, true);
+    await p.fill('#texto-testar', 'oi');
+    await p.click('#form-testar button[type=submit]');
+    await p.waitForSelector('#resultado-teste .bolha:has-text("Responda com o número")');
+    await semRolagemLateral(p, largura);
+    await foto('menu');
+    // desliga de novo para não mudar os próximos passos
+    await p.uncheck('#form-menu [name=ativo]');
+    await p.click('#form-menu button[type=submit]');
+    await p.waitForSelector('#ok-menu:has-text("salvo")');
+    assert.equal(loja.config().menu.ativo, false);
+    await p.click('#sub-respostas [data-sub-aba=info]');
+  });
+
   await passo(`[${rotulo}] liga e desliga do robô no topo, por horário`, async () => {
     await p.click('#controle-robo [data-modo=horario]');
     await p.waitForSelector('#robo-horario:not([hidden])');
