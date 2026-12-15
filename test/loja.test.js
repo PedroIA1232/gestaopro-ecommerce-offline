@@ -235,3 +235,17 @@ test('funciona igual com o banco SQLite', async () => {
   assert.equal(lotesDoRobo(banco), 1);
   assert.equal(loja.listarClientes()[0].etapa, 'Escolhendo');
 });
+
+test('o leitor recebe o histórico da conversa e o que já se sabe do cliente', async () => {
+  const vistos = [];
+  const { loja, passar, cliente } = montar({ interpretar: async (t, ctx) => { vistos.push(ctx); return interpretarPorRegras(t, ctx); } });
+  cliente('quero bike pra trilha', { ext_id: '1' });
+  passar(6000);
+  await loja.processarPendentes();
+  cliente('tenho 1,70', { ext_id: '2' });
+  passar(6000);
+  await loja.processarPendentes();
+  const ctx = vistos.at(-1);
+  assert.equal(ctx.perfil.uso, 'mtb');
+  assert.deepEqual(ctx.historico.map((m) => m.autor), ['cliente', 'robo']);
+});

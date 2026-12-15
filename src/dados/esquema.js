@@ -7,7 +7,7 @@ export const ESQUEMA = {
   },
   clientes: {
     telefone: 'text', nome: 'text', procura: 'text', etapa: 'text', anotacoes: 'text',
-    criado: 'int', atualizado: 'int', etapa_em: 'int',
+    criado: 'int', atualizado: 'int', etapa_em: 'int', proximo_contato: 'text', valor_venda: 'int',
   },
   conversas: {
     cliente_id: 'int', robo_ativo: 'bool', perfil: 'json', ofertadas: 'json', pendente: 'bool',

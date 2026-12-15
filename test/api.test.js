@@ -63,3 +63,16 @@ test('rota desconhecida dá 404', async () => {
   const { token } = await chamar('POST', '/api/login', { senha: 'segredo' });
   assert.equal((await chamar('GET', '/api/nada', null, token)).status, 404);
 });
+
+test('CRM: criar cliente pelo painel, telefone repetido recusado, resumo', async () => {
+  const { chamar } = montar();
+  const { token } = await chamar('POST', '/api/login', { senha: 'segredo' });
+  const r = await chamar('POST', '/api/clientes', { nome: 'Carla', telefone: '(11) 98888-1234' }, token);
+  assert.equal(r.status, 200);
+  assert.equal(r.json.telefone, '5511988881234');
+  const repetido = await chamar('POST', '/api/clientes', { nome: 'Outra', telefone: '11988881234' }, token);
+  assert.equal(repetido.status, 409);
+  assert.match(repetido.json.erro, /já está cadastrado/);
+  const resumo = await chamar('GET', '/api/crm/resumo', null, token);
+  assert.equal(resumo.json.por_etapa.Novo, 1);
+});

@@ -16,8 +16,8 @@ const FECHAR = [
   /\bfechar (negocio|a compra|o pedido)\b/, /\bcomo (faco|faz) (pra|para) (comprar|pagar|fechar)\b/,
   /\bquero (essa|esta|ela)\b/,
 ];
-const DESISTIR = /\b(desisti|vou pensar|deixa pra la|nao tenho (mais )?interesse|nao vou (mais )?(levar|querer|comprar|fechar))\b/;
-const DESCONTO = /\b(desconto|abaixa|abaixar|faz por|faz mais barato|consegue (fazer|baixar|um preco|melhorar)|melhor preco|menor preco|chorinho|negociar|da pra fazer)\b/;
+const DESISTIR = /\b(desisti|vou pensar|deixa pra la|nao tenho (mais )?interesse|(nao|nem) vou (mais )?(levar|querer|comprar|fechar))\b/;
+const DESCONTO = /\b(desconto|abaixa|abaixar|faz por|faz mais barato|consegue (fazer|baixar|um preco|melhorar)|melhorar (o|esse|esse ai|seu) preco|melhor preco|menor preco|chorinho|negociar|da pra fazer)\b/;
 const PESSOA = /\b(atendente|humano|pessoa de verdade|falar com (o |a |uma |um )?(pedro|dono|vendedor|alguem|pessoa|gerente|humano)|e robo)\b/;
 const SAUDACAO = /^(oi+|ola|opa|bom dia|boa tarde|boa noite|e ai|eai|salve|ei)\b/;
 const SEMINOVA = /\b(usada|usadas|usado|seminova|seminovas|semi nova|semi-nova|segunda mao)\b/;
@@ -45,6 +45,7 @@ function temNegacaoAntes(texto, idx) {
 function lerAltura(t) {
   const padroes = [
     [/\b1 metro e (\d{2})\b/, (r) => 100 + Number(r[1])],
+    [/\b1\s?m\s?(\d{2})\b/, (r) => 100 + Number(r[1])],
     [/\b1 e (\d{2})\b/, (r) => 100 + Number(r[1])],
     [/(?<![\d$])\b([12])[,.](\d{2})(?!\d)\s*(m\b|metros?\b|de altura)?(?!\s*mil)/, (r) => Number(r[1]) * 100 + Number(r[2])],
     [/\b(\d{3})\s*cm\b/, (r) => Number(r[1])],

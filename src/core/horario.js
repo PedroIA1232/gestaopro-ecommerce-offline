@@ -35,3 +35,20 @@ export function roboLigado(robo, ms) {
   if (robo.modo === 'horario') return dentroDoHorario(robo.inicio, robo.fim, minutosEmSaoPaulo(ms));
   return false;
 }
+
+const formatadorData = new Intl.DateTimeFormat('en-CA', { timeZone: FUSO, year: 'numeric', month: '2-digit', day: '2-digit' });
+
+// Data do dia em São Paulo, no formato AAAA-MM-DD.
+export function dataEmSaoPaulo(ms) { return formatadorData.format(new Date(ms)); }
+
+export function dataValida(texto) {
+  const r = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(texto ?? ''));
+  if (!r) return false;
+  const d = new Date(Date.UTC(+r[1], +r[2] - 1, +r[3]));
+  return d.getUTCMonth() === +r[2] - 1 && d.getUTCDate() === +r[3];
+}
+
+export function somarDias(data, dias) {
+  const [a, m, d] = data.split('-').map(Number);
+  return new Date(Date.UTC(a, m - 1, d + dias)).toISOString().slice(0, 10);
+}

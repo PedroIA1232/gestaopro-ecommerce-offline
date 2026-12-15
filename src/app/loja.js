@@ -4,7 +4,7 @@
 import { decidir, resumoPerfil } from '../core/regras.js';
 import { validarClassificacao } from '../core/interpretar.js';
 import { validarBike, textoBike } from '../core/bikes.js';
-import { roboLigado, lerHora } from '../core/horario.js';
+import { roboLigado, lerHora, dataEmSaoPaulo, dataValida } from '../core/horario.js';
 import { CONFIG_PADRAO, ETAPAS } from '../core/config.js';
 import { ErroDuplicado } from '../dados/esquema.js';
 
@@ -14,7 +14,7 @@ export class ErroUsuario extends Error {
 
 const soDigitos = (t) => String(t ?? '').replace(/\D/g, '');
 
-export function criarLoja({ banco, interpretar, canal = { enviar: async () => {} }, agora = () => Date.now(), esperaMs = 6000 }) {
+export function criarLoja({ banco, interpretar, canal = { enviar: async () => {} }, agora = () => Date.now(), esperaMs = 6000, leitor = 'palavras' }) {
   const processando = new Set();
 
   // ---------- Configuração ----------
@@ -68,7 +68,7 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
     let cliente = banco.listar('clientes', { telefone })[0];
     if (!cliente) {
       cliente = banco.inserir('clientes', {
-        telefone, nome: nome || '', procura: '', etapa: 'Novo', anotacoes: '', criado: agora(), atualizado: agora(), etapa_em: agora(),
+        telefone, nome: nome || '', procura: '', etapa: 'Novo', anotacoes: '', proximo_contato: '', valor_venda: null, criado: agora(), atualizado: agora(), etapa_em: agora(),
       });
     } else if (nome && !cliente.nome) {
       cliente = banco.atualizar('clientes', cliente.id, { nome });
@@ -153,7 +153,9 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
 
       let classificacao;
       try {
-        const bruta = await interpretar(textos.length ? textos : [''], { marcas, perfil: conv.perfil });
+        const historico = banco.listar('mensagens', { conversa_id: id })
+          .filter((m) => m.id < novas[0].id && m.texto).slice(-10).map((m) => ({ autor: m.autor, texto: m.texto }));
+        const bruta = await interpretar(textos.length ? textos : [''], { marcas, perfil: conv.perfil, historico });
         const v = validarClassificacao(bruta);
         if (!v.ok) throw new Error(`resposta fora do formato (${v.erro})`);
         classificacao = v.valor;
@@ -301,24 +303,81 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
   function cancelarConsulta(id) { return banco.atualizar('consultas', Number(id), { status: 'cancelada' }); }
 
   // ---------- CRM ----------
+  const EM_ANDAMENTO = ['Novo', 'Escolhendo', 'Negociando'];
+  const hoje = () => dataEmSaoPaulo(agora());
+  function situacaoRetorno(c, dia = hoje()) {
+    if (!c.proximo_contato) return null;
+    if (c.proximo_contato < dia) return 'atrasado';
+    return c.proximo_contato === dia ? 'hoje' : null;
+  }
+  // Telefone digitado pelo Pedro: (11) 98888-1234 vira 5511988881234, igual ao que chega do WhatsApp.
+  function telefoneWhatsApp(texto) {
+    let t = soDigitos(texto);
+    if (t.length === 10 || t.length === 11) t = `55${t}`;
+    if (t.length < 12 || t.length > 13) throw new ErroUsuario('Telefone inválido. Use DDD + número, ex.: (11) 98888-1234.');
+    return t;
+  }
+  function camposEditaveis(dados, atual = {}) {
+    const campos = {};
+    if (dados.nome !== undefined) campos.nome = String(dados.nome).trim().slice(0, 80);
+    if (dados.procura !== undefined) campos.procura = String(dados.procura).trim().slice(0, 300);
+    if (dados.anotacoes !== undefined) campos.anotacoes = String(dados.anotacoes).slice(0, 5000);
+    if (dados.proximo_contato !== undefined) {
+      const d = String(dados.proximo_contato ?? '').trim();
+      if (d && !dataValida(d)) throw new ErroUsuario('Data do próximo contato inválida.');
+      campos.proximo_contato = d;
+    }
+    if (dados.valor_venda !== undefined) {
+      const v = dados.valor_venda === null || dados.valor_venda === '' ? null : Number(dados.valor_venda);
+      if (v !== null && (!Number.isInteger(v) || v < 0)) throw new ErroUsuario('Valor da venda inválido.');
+      campos.valor_venda = v;
+    }
+    if (dados.etapa !== undefined) {
+      if (!ETAPAS.includes(dados.etapa)) throw new ErroUsuario('Etapa inválida.');
+      if (dados.etapa !== atual.etapa) Object.assign(campos, { etapa: dados.etapa, etapa_em: agora(), atualizado: agora() });
+    }
+    return campos;
+  }
+  function criarCliente(dados = {}) {
+    const telefone = telefoneWhatsApp(dados.telefone);
+    if (banco.listar('clientes', { telefone }).length) throw new ErroUsuario('Esse telefone já está cadastrado.', 409);
+    const campos = camposEditaveis({ etapa: 'Novo', ...dados });
+    return banco.inserir('clientes', {
+      telefone, nome: '', procura: '', anotacoes: '', proximo_contato: '', valor_venda: null,
+      criado: agora(), atualizado: agora(), etapa_em: agora(), ...campos,
+    });
+  }
   function listarClientes() {
+    const dia = hoje();
     return banco.listar('clientes').map((c) => ({
       ...c,
       conversa_id: banco.listar('conversas', { cliente_id: c.id })[0]?.id ?? null,
       dias_parado: Math.floor((agora() - c.atualizado) / 86400000),
+      retorno: situacaoRetorno(c, dia),
     })).sort((a, b) => b.atualizado - a.atualizado);
   }
   function atualizarCliente(id, dados) {
     const c = banco.obter('clientes', Number(id));
     if (!c) throw new ErroUsuario('Cliente não encontrado.', 404);
-    const campos = {};
-    if (dados.nome !== undefined) campos.nome = String(dados.nome).trim().slice(0, 80);
-    if (dados.anotacoes !== undefined) campos.anotacoes = String(dados.anotacoes).slice(0, 5000);
-    if (dados.etapa !== undefined) {
-      if (!ETAPAS.includes(dados.etapa)) throw new ErroUsuario('Etapa inválida.');
-      if (dados.etapa !== c.etapa) Object.assign(campos, { etapa: dados.etapa, etapa_em: agora(), atualizado: agora() });
+    return banco.atualizar('clientes', c.id, camposEditaveis(dados, c));
+  }
+  function resumoCrm() {
+    const clientes = listarClientes();
+    const mes = hoje().slice(0, 7);
+    const por_etapa = Object.fromEntries(ETAPAS.map((e) => [e, 0]));
+    const vendas_mes = { quantidade: 0, total_centavos: 0 };
+    let retornar = 0; let parados = 0;
+    for (const c of clientes) {
+      por_etapa[c.etapa] = (por_etapa[c.etapa] ?? 0) + 1;
+      const andamento = EM_ANDAMENTO.includes(c.etapa);
+      if (c.retorno && andamento) retornar += 1;
+      if (andamento && c.dias_parado >= 3) parados += 1;
+      if (c.etapa === 'Vendido' && dataEmSaoPaulo(c.etapa_em).slice(0, 7) === mes) {
+        vendas_mes.quantidade += 1;
+        vendas_mes.total_centavos += c.valor_venda ?? 0;
+      }
     }
-    return banco.atualizar('clientes', c.id, campos);
+    return { por_etapa, retornar, parados, vendas_mes };
   }
   // Apaga o cliente e tudo dele (pedido de exclusão de dados).
   function removerCliente(id) {
@@ -344,13 +403,14 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
       aguardando: banco.listar('conversas', { aguardando_pedro: true }).length,
       nome_loja: lerConfig('respostas').nome_loja,
       whatsapp: 'nao_conectado',
+      leitor,
     };
   }
 
   return {
     receberMensagem, processarPendentes, processarConversa, responderComoPedro, registrarRespostaDoCelular,
     ligarRoboNaConversa, listarConversas, obterConversa, listarBikes, salvarBike, removerBike,
-    listarConsultas, enviarConsulta, cancelarConsulta, listarClientes, atualizarCliente, removerCliente,
+    listarConsultas, enviarConsulta, cancelarConsulta, listarClientes, criarCliente, atualizarCliente, removerCliente, resumoCrm,
     listarAlertas, marcarAlertaLido, criarAlerta, config, salvarRobo, salvarRespostas, salvarMarcasConsulta, estado,
   };
 }

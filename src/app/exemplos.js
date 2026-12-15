@@ -8,7 +8,7 @@ export function fotoExemplo(cor, rotulo, { crianca = false, speed = false } = {}
     ? `<path d="M318 92 q22 0 22 18 q0 14 -14 14" fill="none" stroke="#222" stroke-width="7" stroke-linecap="round"/>`
     : `<path d="M300 92 h34" stroke="#222" stroke-width="7" stroke-linecap="round"/>`;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 300">
-<rect width="440" height="300" fill="#f3f1ec"/>
+<rect width="440" height="300" fill="#f4f5f6"/>
 <g fill="none" stroke="#222" stroke-width="7"><circle cx="110" cy="${y}" r="${r}"/><circle cx="330" cy="${y}" r="${r}"/></g>
 <g fill="none" stroke="#999" stroke-width="2"><circle cx="110" cy="${y}" r="${r - 10}"/><circle cx="330" cy="${y}" r="${r - 10}"/></g>
 <g fill="none" stroke="${cor}" stroke-width="11" stroke-linejoin="round" stroke-linecap="round">

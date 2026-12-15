@@ -57,6 +57,8 @@ export function criarApi({ loja, conferirSenha, salvarFoto, agora = () => Date.n
     ['DELETE', /^\/api\/bikes\/(\d+)$/, ({ p }) => ({ ok: loja.removerBike(p[1]) })],
 
     ['GET', /^\/api\/clientes$/, () => loja.listarClientes()],
+    ['POST', /^\/api\/clientes$/, ({ corpo }) => loja.criarCliente(corpo ?? {})],
+    ['GET', /^\/api\/crm\/resumo$/, () => loja.resumoCrm()],
     ['POST', /^\/api\/clientes\/(\d+)$/, ({ p, corpo }) => loja.atualizarCliente(p[1], corpo ?? {})],
     ['DELETE', /^\/api\/clientes\/(\d+)$/, ({ p }) => ({ ok: loja.removerCliente(p[1]) })],
 

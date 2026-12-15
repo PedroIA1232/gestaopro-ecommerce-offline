@@ -15,6 +15,11 @@
     "demo": "node scripts/montar-demo.js"
   },
   "devDependencies": {
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/barlow-condensed": "^5.3.1",
     "esbuild": "^0.25.12"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0"
   }
 }

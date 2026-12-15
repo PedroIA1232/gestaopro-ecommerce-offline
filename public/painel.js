@@ -11,6 +11,11 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const negrito = (t) => esc(t).replace(/\*([^*\n]+)\*/g, '<b>$1</b>');
 const reais = (c) => (Number.isInteger(c) ? `R$ ${String(Math.floor(Math.abs(c) / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${String(Math.abs(c) % 100).padStart(2, '0')}` : '');
+const normalizarBusca = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+const dataCurta = (d) => (d ? d.split('-').reverse().slice(0, 2).join('/') : '');
+function dataDaqui(dias) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now() + dias * 86400000));
+}
 const centavosParaCampo = (c) => (Number.isInteger(c) ? reais(c).replace('R$ ', '') : '');
 function lerReais(texto) {
   let t = String(texto ?? '').replace(/r\$/i, '').replace(/\s/g, '');
@@ -48,6 +53,7 @@ async function api(metodo, caminho, corpo) {
 }
 
 // Caixas de aviso e confirmação do próprio painel (funcionam em qualquer navegador e no celular).
+const recado = (texto) => avisar(texto);
 function avisar(texto) {
   const caixa = $('#recado');
   caixa.textContent = texto;
@@ -69,7 +75,7 @@ function confirmar(texto) {
 
 // ---------- Estado da tela ----------
 const tela = {
-  aba: 'conversas', conversaId: null, assinaturaConversa: '', filtroEtapa: 'Todos', filtroBike: 'todas',
+  aba: 'conversas', conversaId: null, assinaturaConversa: '', filtroEtapa: 'Todos', filtroRapido: null, filtroBike: 'todas',
   bikes: [], clientes: [], consultas: [], estado: null, sim: { conversaId: null, ultima: null, assinatura: '' },
 };
 
@@ -106,6 +112,7 @@ function desenharRobo(robo, ligadoAgora) {
   const st = $('#robo-status');
   st.textContent = ligadoAgora ? 'respondendo agora' : 'parado agora';
   st.classList.toggle('parado', !ligadoAgora);
+  $('#robo-lampada').classList.toggle('acesa', ligadoAgora);
 }
 $$('#controle-robo [data-modo]').forEach((b) => b.addEventListener('click', async () => {
   try {
@@ -132,10 +139,10 @@ async function atualizarEstado() {
 
   const avisos = [];
   if (estado.whatsapp !== 'conectado') {
-    avisos.push(`<div class="aviso info"><span class="texto">📵 WhatsApp ainda não conectado. Para testar, use o <b>Simulador</b> na aba Conversas.</span></div>`);
+    avisos.push(`<div class="aviso info"><span class="texto">${estado.leitor === 'ia' ? 'Robô lendo com IA.' : 'Robô lendo por palavras-chave (IA desligada).'} WhatsApp ainda não conectado. Para testar, use o <b>Simulador</b> na aba Conversas.</span></div>`);
   }
   for (const a of alertas.slice(0, 4)) {
-    avisos.push(`<div class="aviso" data-alerta="${a.id}"><span class="texto">${a.tipo === 'falha_ia' ? '⚠️' : '🔔'} ${esc(a.texto)}</span>
+    avisos.push(`<div class="aviso ${a.tipo === 'falha_ia' || a.tipo === 'chamar' ? 'urgente' : ''}" data-alerta="${a.id}"><span class="texto">${esc(a.texto)}</span>
       ${a.conversa_id ? `<button class="botao pequeno" data-abrir-conversa="${a.conversa_id}" data-lido="${a.id}">Abrir</button>` : ''}
       <button class="botao pequeno fantasma" data-lido="${a.id}" aria-label="Dispensar aviso">OK</button></div>`);
   }
@@ -188,18 +195,21 @@ function seloConversa(c) {
 async function atualizarConversas() {
   const [conversas, consultas] = await Promise.all([api('GET', '/api/conversas'), api('GET', '/api/consultas')]);
   tela.consultas = consultas;
-  $('#fila-consultar').innerHTML = consultas.length ? `<div class="fila"><h2>📋 A consultar (${consultas.length})</h2>
+  $('#fila-consultar').innerHTML = consultas.length ? `<div class="fila"><h2>A consultar (${consultas.length})</h2>
     ${consultas.map((c) => `<div class="item-fila"><div class="t"><b>${esc(c.cliente?.nome || telefoneBonito(c.cliente?.telefone))}</b>${esc(c.pedido)}</div>
       <button class="botao pequeno primario" data-consulta="${c.id}">Lançar</button></div>`).join('')}</div>` : '';
-  $('#lista-conversas').innerHTML = conversas.length ? conversas.map((c) => `
+  const busca = normalizarBusca($('#busca-conversas').value);
+  const visiveis = busca ? conversas.filter((c) => normalizarBusca(`${c.nome} ${c.telefone}`).includes(busca)) : conversas;
+  $('#lista-conversas').innerHTML = visiveis.length ? visiveis.map((c) => `
     <li class="cartao item-conversa ${c.id === tela.conversaId ? 'selecionada' : ''}" data-conversa="${c.id}" tabindex="0">
       <span class="nome">${esc(c.nome || telefoneBonito(c.telefone))}</span><span class="hora">${hora(c.ultima?.criado)}</span>
       <span class="previa">${c.ultima ? `${c.ultima.autor === 'robo' ? 'Robô: ' : c.ultima.autor === 'pedro' ? 'Você: ' : ''}${esc(c.ultima.texto)}` : ''}</span>
       <span class="selos">${seloConversa(c)}</span>
-    </li>`).join('') : '<li class="vazio">Nenhuma conversa ainda. Abra o Simulador e mande um "oi".</li>';
+    </li>`).join('') : `<li class="vazio">${busca ? 'Nenhuma conversa com esse nome ou telefone.' : 'Nenhuma conversa ainda. Abra o Simulador e mande um "oi".'}</li>`;
   if (tela.conversaId) await desenharConversa(tela.conversaId);
 }
 
+$('#busca-conversas').addEventListener('input', () => atualizarConversas());
 $('#lista-conversas').addEventListener('click', (e) => {
   const li = e.target.closest('[data-conversa]');
   if (li) abrirConversa(Number(li.dataset.conversa));
@@ -224,7 +234,7 @@ async function abrirConversa(id) {
 function bolha(m, { simulador = false } = {}) {
   const autor = m.autor === 'robo' ? 'Robô' : m.autor === 'pedro' ? 'Você (Pedro)' : '';
   const fotos = (m.fotos ?? []).map((f) => `<img src="${esc(f)}" alt="" loading="lazy">`).join('');
-  const texto = `<div class="texto">${m.tipo === 'audio' ? '🎤 <i>Áudio</i>' : negrito(m.texto)}</div>`;
+  const texto = `<div class="texto">${m.tipo === 'audio' ? '<i>Áudio recebido</i>' : negrito(m.texto)}</div>`;
   return `<div class="bolha ${m.direcao} ${m.autor}">${autor && !simulador ? `<span class="autor">${autor}</span>` : ''}${fotos}${texto}<div class="rodape">${hora(m.criado)}</div></div>`;
 }
 
@@ -239,13 +249,13 @@ async function desenharConversa(id) {
   const caixa = $('#conversa-aberta');
   caixa.innerHTML = `
     <div class="conv-topo">
-      <button class="botao fantasma pequeno voltar" id="voltar-lista" aria-label="Voltar para a lista">←</button>
+      <button class="botao fantasma pequeno voltar" id="voltar-lista" aria-label="Voltar para a lista">Voltar</button>
       <div class="quem"><b>${esc(c.cliente?.nome || 'Sem nome')}</b><span class="suave pequeno">${esc(telefoneBonito(c.cliente?.telefone))} · ${esc(c.cliente?.etapa)}${c.cliente?.procura ? ` · procura: ${esc(c.cliente.procura)}` : ''}</span></div>
       <label class="interruptor" title="Liga ou desliga o robô só nesta conversa">Robô aqui <input type="checkbox" id="robo-conversa" ${c.robo_ativo ? 'checked' : ''}></label>
     </div>
-    ${c.aguardando_pedro ? '<div class="faixa laranja">🙋 Esta conversa está esperando você responder.</div>' : ''}
-    ${!c.robo_ativo && !c.aguardando_pedro ? '<div class="faixa">🤫 Robô calado nesta conversa. Ligue em "Robô aqui" para ele voltar.</div>' : ''}
-    ${c.consulta ? `<div class="faixa azul"><span>📋 A consultar: <b>${esc(c.consulta.pedido)}</b></span><button class="botao pequeno primario" data-consulta-conv="${c.consulta.id}">Lançar e enviar</button></div>` : ''}
+    ${c.aguardando_pedro ? '<div class="faixa laranja">Esta conversa está esperando você responder.</div>' : ''}
+    ${!c.robo_ativo && !c.aguardando_pedro ? '<div class="faixa">Robô calado nesta conversa. Ligue em "Robô aqui" para ele voltar.</div>' : ''}
+    ${c.consulta ? `<div class="faixa azul"><span>A consultar: <b>${esc(c.consulta.pedido)}</b></span><button class="botao pequeno primario" data-consulta-conv="${c.consulta.id}">Lançar e enviar</button></div>` : ''}
     <div class="mensagens" id="mensagens">${c.mensagens.map((m) => bolha(m)).join('') || '<div class="vazio">Sem mensagens.</div>'}</div>
     <form class="responder" id="form-responder">
       <textarea id="resposta-pedro" placeholder="Responder como Pedro…" title="Sai pelo número da loja" rows="1"></textarea>
@@ -300,7 +310,7 @@ async function enviarSimulado({ texto = '', tipo = 'texto', ext_id = null }) {
     const r = await api('POST', '/api/simulador', corpo);
     tela.sim.conversaId = r.conversa_id;
     tela.sim.ultima = corpo;
-    if (r.duplicada) mostrarAvisoSim('Mensagem repetida: o sistema percebeu e não processou de novo. ✅');
+    if (r.duplicada) mostrarAvisoSim('Mensagem repetida: o sistema percebeu e não processou de novo.');
     await atualizarSimulador();
     atualizarConversas().catch(() => {});
   } catch (e) { avisar(e.message); }
@@ -342,7 +352,7 @@ async function atualizarSimulador() {
 function formularioBike(b = {}, { titulo, botao, consulta = null } = {}) {
   const opt = (lista, atual, rotulos = {}) => lista.map((v) => `<option value="${esc(v)}" ${v === atual ? 'selected' : ''}>${esc(rotulos[v] ?? (v || '—'))}</option>`).join('');
   return `<form class="formulario" id="form-bike" novalidate>
-    <div class="modal-topo"><h2 class="titulo-secao">${esc(titulo)}</h2><button type="button" class="botao fantasma" data-fechar aria-label="Fechar">✕</button></div>
+    <div class="modal-topo"><h2 class="titulo-secao">${esc(titulo)}</h2><button type="button" class="botao fantasma" data-fechar>Fechar</button></div>
     ${consulta ? `<div class="pedido">Pedido de <b>${esc(consulta.cliente?.nome || telefoneBonito(consulta.cliente?.telefone))}</b>: ${esc(consulta.pedido)}</div>` : ''}
     <div class="grade-campos">
       <label>Marca <input name="marca" value="${esc(b.marca)}" required></label>
@@ -360,7 +370,7 @@ function formularioBike(b = {}, { titulo, botao, consulta = null } = {}) {
       <label class="inteiro">Configuração / observações <small>Opcional. Aparece junto da oferta.</small><textarea name="descricao" rows="2">${esc(b.descricao)}</textarea></label>
       <div class="inteiro"><b>Fotos</b>
         <div class="fotos-form" id="fotos-form"></div>
-        <label class="botao pequeno" style="display:inline-flex;margin-top:6px">📷 Adicionar foto<input type="file" accept="image/*" id="arquivo-foto" multiple hidden></label>
+        <label class="botao pequeno botao-foto">Adicionar foto<input type="file" accept="image/*" id="arquivo-foto" multiple hidden></label>
       </div>
       <label class="checkbox inteiro"><input type="checkbox" name="disponivel" ${(consulta ? false : (b.disponivel ?? true)) ? 'checked' : ''}>
         ${consulta ? 'Deixar disponível para o robô oferecer a outros clientes' : 'Disponível (o robô pode oferecer)'}</label>
@@ -496,6 +506,7 @@ async function atualizarBikes() {
           <label class="interruptor">Disponível <input type="checkbox" data-disponivel="${b.id}" ${b.disponivel ? 'checked' : ''} ${b.vendida ? 'disabled' : ''}></label>
           <span>
             ${b.condicao === 'seminova' && !b.vendida ? `<button type="button" class="botao pequeno" data-vendida="${b.id}">Vendida</button>` : ''}
+            <button type="button" class="botao pequeno fantasma" data-duplicar="${b.id}" title="Mesma bike em outro tamanho ou cor">Duplicar</button>
             <button type="button" class="botao pequeno" data-editar="${b.id}">Editar</button>
           </span>
         </div>
@@ -520,11 +531,16 @@ $('#grade-bikes').addEventListener('click', async (e) => {
     await atualizarBikes();
   }
   if (editar) abrirBike(tela.bikes.find((b) => b.id === Number(editar)));
+  const duplicar = e.target.closest('[data-duplicar]')?.dataset.duplicar;
+  if (duplicar) {
+    const { id, criado, vendida, origem, ...copia } = tela.bikes.find((b) => b.id === Number(duplicar));
+    abrirBike({ ...copia, tamanho: '' }, 'Duplicar bike');
+  }
 });
 $('#nova-bike').addEventListener('click', () => abrirBike({}));
 
-function abrirBike(b) {
-  abrirModal(formularioBike(b, { titulo: b.id ? 'Editar bike' : 'Nova bike', botao: 'Salvar' }));
+function abrirBike(b, titulo) {
+  abrirModal(formularioBike(b, { titulo: titulo ?? (b.id ? 'Editar bike' : 'Nova bike'), botao: 'Salvar' }));
   ligarFormularioBike(b.fotos, async (dados) => {
     await api('POST', b.id ? `/api/bikes/${b.id}` : '/api/bikes', dados);
     await atualizarBikes();
@@ -538,32 +554,86 @@ function abrirBike(b) {
 }
 
 // ---------- Clientes (CRM) ----------
+const RAPIDOS = {
+  retornar: (c) => c.retorno && !['Vendido', 'Perdido'].includes(c.etapa),
+  parados: (c) => c.dias_parado >= 3 && !['Vendido', 'Perdido'].includes(c.etapa),
+};
+
 async function atualizarClientes() {
-  tela.clientes = await api('GET', '/api/clientes');
-  const contar = (e) => tela.clientes.filter((c) => c.etapa === e).length;
-  $('#filtro-etapas').innerHTML = ['Todos', ...ETAPAS].map((e) => `<button type="button" class="chip ${e === tela.filtroEtapa ? 'ativo' : ''}" data-etapa="${e}">${e} (${e === 'Todos' ? tela.clientes.length : contar(e)})</button>`).join('');
+  const [clientes, resumo] = await Promise.all([api('GET', '/api/clientes'), api('GET', '/api/crm/resumo')]);
+  tela.clientes = clientes;
+  desenharResumo(resumo);
+  desenharKanban();
+}
+
+function desenharResumo(r) {
+  const andamento = r.por_etapa.Novo + r.por_etapa.Escolhendo + r.por_etapa.Negociando;
+  const rapido = tela.filtroRapido;
+  $('#resumo-crm').innerHTML = `
+    <div class="medida"><span class="numero">${andamento}</span><span class="rotulo">em andamento</span></div>
+    <button type="button" class="medida ${r.retornar ? 'alerta' : ''} ${rapido === 'retornar' ? 'ativo' : ''}" data-rapido="retornar" aria-pressed="${rapido === 'retornar'}">
+      <span class="numero">${r.retornar}</span><span class="rotulo">para retornar hoje</span></button>
+    <button type="button" class="medida ${rapido === 'parados' ? 'ativo' : ''}" data-rapido="parados" aria-pressed="${rapido === 'parados'}">
+      <span class="numero">${r.parados}</span><span class="rotulo">parados há 3+ dias</span></button>
+    <div class="medida venda"><span class="numero">${reais(r.vendas_mes.total_centavos)}</span>
+      <span class="rotulo">vendido no mês · ${r.vendas_mes.quantidade} ${r.vendas_mes.quantidade === 1 ? 'venda' : 'vendas'}</span></div>`;
+}
+
+function clientesFiltrados() {
+  const busca = normalizarBusca($('#busca-clientes').value);
+  const digitos = busca.replace(/\D/g, '');
+  return tela.clientes.filter((c) => {
+    if (tela.filtroRapido && !RAPIDOS[tela.filtroRapido](c)) return false;
+    if (!busca) return true;
+    if (digitos.length >= 3 && String(c.telefone).includes(digitos)) return true;
+    return normalizarBusca(`${c.nome} ${c.procura} ${c.anotacoes}`).includes(busca);
+  });
+}
+
+function cartaoCliente(c) {
+  const parado = RAPIDOS.parados(c);
+  const marcas = [];
+  if (c.retorno === 'atrasado' && RAPIDOS.retornar(c)) marcas.push(`<span class="sinal atrasado">Retorno atrasado (${dataCurta(c.proximo_contato)})</span>`);
+  else if (c.retorno === 'hoje' && RAPIDOS.retornar(c)) marcas.push('<span class="sinal hoje">Retornar hoje</span>');
+  else if (c.proximo_contato && !['Vendido', 'Perdido'].includes(c.etapa)) marcas.push(`<span class="sinal">Retorno ${dataCurta(c.proximo_contato)}</span>`);
+  if (parado) marcas.push(`<span class="sinal parado">Parado há ${c.dias_parado} dias</span>`);
+  return `<div class="cartao cartao-cliente" data-cliente="${c.id}" tabindex="0" draggable="true">
+    <b>${esc(c.nome || 'Sem nome')}</b>
+    <span class="suave pequeno">${esc(telefoneBonito(c.telefone))}</span>
+    ${c.procura ? `<span class="procura">${esc(c.procura)}</span>` : ''}
+    ${c.etapa === 'Vendido' && Number.isInteger(c.valor_venda) ? `<span class="valor">${reais(c.valor_venda)}</span>` : ''}
+    ${marcas.length ? `<span class="sinais">${marcas.join('')}</span>` : ''}
+    ${c.anotacoes ? `<span class="anot">${esc(c.anotacoes)}</span>` : ''}
+  </div>`;
+}
+
+function desenharKanban() {
+  const lista = clientesFiltrados();
+  const contar = (e) => lista.filter((c) => c.etapa === e).length;
+  $('#filtro-etapas').innerHTML = ['Todos', ...ETAPAS].map((e) => `<button type="button" class="chip ${e === tela.filtroEtapa ? 'ativo' : ''}" data-etapa="${e}">${e} (${e === 'Todos' ? lista.length : contar(e)})</button>`).join('');
   const kanban = $('#kanban');
   kanban.dataset.filtro = tela.filtroEtapa;
+  const filtrando = tela.filtroRapido || $('#busca-clientes').value.trim();
   kanban.innerHTML = ETAPAS.map((etapa) => {
-    const lista = tela.clientes.filter((c) => c.etapa === etapa);
+    const daEtapa = lista.filter((c) => c.etapa === etapa);
+    const vazio = filtrando ? 'Nenhum com esse filtro.' : etapa === 'Novo' ? 'Clientes novos aparecem aqui sozinhos quando chamam no WhatsApp.' : 'Ninguém aqui.';
     return `<div class="coluna-etapa ${etapa === tela.filtroEtapa ? 'visivel' : ''}" data-coluna="${etapa}">
-      <h3><span>${etapa}</span><span>${lista.length}</span></h3>
-      ${lista.map((c) => {
-        const parado = c.dias_parado >= 3 && !['Vendido', 'Perdido'].includes(c.etapa);
-        return `<div class="cartao cartao-cliente" data-cliente="${c.id}" tabindex="0">
-          <b>${esc(c.nome || 'Sem nome')}</b>
-          <span class="suave pequeno">${esc(telefoneBonito(c.telefone))}</span>
-          ${c.procura ? `<span class="procura">${esc(c.procura)}</span>` : ''}
-          ${parado ? `<span class="parado">⏰ parado há ${c.dias_parado} dias</span>` : ''}
-          ${c.anotacoes ? `<span class="anot">${esc(c.anotacoes)}</span>` : ''}
-        </div>`;
-      }).join('') || '<div class="vazio pequeno">Ninguém aqui.</div>'}
+      <h3><span>${etapa}</span><span>${daEtapa.length}</span></h3>
+      <div class="cartoes">${daEtapa.map(cartaoCliente).join('') || `<div class="vazio pequeno">${vazio}</div>`}</div>
     </div>`;
   }).join('');
 }
+
+$('#resumo-crm').addEventListener('click', (e) => {
+  const r = e.target.closest('[data-rapido]')?.dataset.rapido;
+  if (!r) return;
+  tela.filtroRapido = tela.filtroRapido === r ? null : r;
+  atualizarClientes();
+});
+$('#busca-clientes').addEventListener('input', () => desenharKanban());
 $('#filtro-etapas').addEventListener('click', (e) => {
   const etapa = e.target.closest('[data-etapa]')?.dataset.etapa;
-  if (etapa) { tela.filtroEtapa = etapa; atualizarClientes(); }
+  if (etapa) { tela.filtroEtapa = etapa; desenharKanban(); }
 });
 $('#kanban').addEventListener('click', (e) => {
   const id = e.target.closest('[data-cliente]')?.dataset.cliente;
@@ -574,17 +644,113 @@ $('#kanban').addEventListener('keydown', (e) => {
   if (id && e.key === 'Enter') abrirCliente(Number(id));
 });
 
-function abrirCliente(id) {
+// Arrastar o cartão de uma coluna para outra muda a etapa.
+$('#kanban').addEventListener('dragstart', (e) => {
+  const id = e.target.closest?.('[data-cliente]')?.dataset.cliente;
+  if (!id) return;
+  e.dataTransfer.setData('text/plain', id);
+  e.dataTransfer.effectAllowed = 'move';
+  e.target.classList.add('arrastando');
+});
+$('#kanban').addEventListener('dragend', (e) => {
+  e.target.classList?.remove('arrastando');
+  $$('.coluna-etapa.alvo').forEach((c) => c.classList.remove('alvo'));
+});
+$('#kanban').addEventListener('dragover', (e) => {
+  const col = e.target.closest('[data-coluna]');
+  if (!col) return;
+  e.preventDefault();
+  $$('.coluna-etapa.alvo').forEach((c) => { if (c !== col) c.classList.remove('alvo'); });
+  col.classList.add('alvo');
+});
+$('#kanban').addEventListener('drop', async (e) => {
+  const col = e.target.closest('[data-coluna]');
+  const id = Number(e.dataTransfer.getData('text/plain'));
+  if (!col || !id) return;
+  e.preventDefault();
+  col.classList.remove('alvo');
+  const c = tela.clientes.find((x) => x.id === id);
+  if (!c || c.etapa === col.dataset.coluna) return;
+  try {
+    await api('POST', `/api/clientes/${id}`, { etapa: col.dataset.coluna });
+    await atualizarClientes();
+    recado(`${c.nome || 'Cliente'} foi para ${col.dataset.coluna}`);
+    if (col.dataset.coluna === 'Vendido' && !Number.isInteger(c.valor_venda)) abrirCliente(id, { focar: 'valor_venda' });
+  } catch (err) { avisar(err.message); }
+});
+
+function camposCliente(c = {}) {
+  return `<div class="grade-campos">
+      <label>Nome <input name="nome" value="${esc(c.nome)}" maxlength="80" autocomplete="off"></label>
+      ${c.id ? '' : '<label>Telefone com DDD <input name="telefone" inputmode="tel" placeholder="(11) 98888-1234" required autocomplete="off"></label>'}
+      <label>Etapa <select name="etapa">${ETAPAS.map((e) => `<option ${e === (c.etapa ?? 'Novo') ? 'selected' : ''}>${e}</option>`).join('')}</select></label>
+      <label class="campo-valor" ${c.etapa === 'Vendido' ? '' : 'hidden'}>Valor da venda <input name="valor_venda" inputmode="decimal" placeholder="1.899,00" value="${esc(centavosParaCampo(c.valor_venda))}"></label>
+      <label class="inteiro">O que procura <input name="procura" value="${esc(c.procura)}" maxlength="300" placeholder="Ex.: MTB aro 29, 1,75 m, até R$ 3.000"></label>
+      <div class="inteiro retorno">
+        <label>Próximo contato <input type="date" name="proximo_contato" value="${esc(c.proximo_contato)}"></label>
+        <div class="atalhos-data" role="group" aria-label="Atalhos de data">
+          <button type="button" class="chip" data-dias="1">Amanhã</button>
+          <button type="button" class="chip" data-dias="3">Em 3 dias</button>
+          <button type="button" class="chip" data-dias="7">Em 1 semana</button>
+          <button type="button" class="chip" data-dias="">Sem data</button>
+        </div>
+      </div>
+      <label class="inteiro">Anotações <textarea name="anotacoes" rows="4" placeholder="Ex.: vai passar na loja sábado; prefere preta">${esc(c.anotacoes)}</textarea></label>
+    </div>`;
+}
+
+function lerCamposCliente(form) {
+  const dados = {
+    nome: form.nome.value, etapa: form.etapa.value, procura: form.procura.value,
+    proximo_contato: form.proximo_contato.value, anotacoes: form.anotacoes.value,
+  };
+  if (form.telefone) dados.telefone = form.telefone.value;
+  const v = form.valor_venda.value.trim();
+  if (form.etapa.value === 'Vendido' && v) {
+    const centavos = lerReais(v);
+    if (centavos === null) throw new Error('Valor da venda inválido. Ex.: 1.899,00');
+    dados.valor_venda = centavos;
+  } else if (!v) dados.valor_venda = null;
+  return dados;
+}
+
+function ligarCamposCliente(form) {
+  form.etapa.addEventListener('change', () => { $('.campo-valor', form).hidden = form.etapa.value !== 'Vendido'; });
+  $('.atalhos-data', form).addEventListener('click', (e) => {
+    const b = e.target.closest('[data-dias]');
+    if (b) form.proximo_contato.value = b.dataset.dias === '' ? '' : dataDaqui(Number(b.dataset.dias));
+  });
+}
+
+$('#novo-cliente').addEventListener('click', () => {
+  abrirModal(`<form class="formulario" id="form-cliente">
+    <div class="modal-topo"><h2 class="titulo-secao">Novo cliente</h2><button type="button" class="botao fantasma" data-fechar>Fechar</button></div>
+    <p class="suave">Para quem chamou por outro lugar (loja, Instagram, indicação). Se depois chamar no WhatsApp, cai neste mesmo cadastro.</p>
+    ${camposCliente()}
+    <p class="erro" id="erro-cliente" role="alert"></p>
+    <div class="acoes"><span class="espaco"></span><button type="submit" class="botao primario">Cadastrar cliente</button></div>
+  </form>`);
+  const form = $('#form-cliente');
+  ligarCamposCliente(form);
+  form.nome.focus();
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const c = await api('POST', '/api/clientes', lerCamposCliente(form));
+      fecharModal();
+      await atualizarClientes();
+      recado(`${c.nome || 'Cliente'} cadastrado`);
+    } catch (err) { $('#erro-cliente').textContent = err.message; }
+  });
+});
+
+function abrirCliente(id, { focar } = {}) {
   const c = tela.clientes.find((x) => x.id === id);
   if (!c) return;
   abrirModal(`<form class="formulario" id="form-cliente">
-    <div class="modal-topo"><h2 class="titulo-secao">${esc(c.nome || 'Cliente')}</h2><button type="button" class="botao fantasma" data-fechar aria-label="Fechar">✕</button></div>
-    <div class="suave">${esc(telefoneBonito(c.telefone))}${c.procura ? ` · procura: ${esc(c.procura)}` : ''}</div>
-    <div class="grade-campos">
-      <label>Nome <input name="nome" value="${esc(c.nome)}"></label>
-      <label>Etapa <select name="etapa">${ETAPAS.map((e) => `<option ${e === c.etapa ? 'selected' : ''}>${e}</option>`).join('')}</select></label>
-      <label class="inteiro">Anotações <textarea name="anotacoes" rows="4">${esc(c.anotacoes)}</textarea></label>
-    </div>
+    <div class="modal-topo"><h2 class="titulo-secao">${esc(c.nome || 'Cliente')}</h2><button type="button" class="botao fantasma" data-fechar>Fechar</button></div>
+    <div class="suave">${esc(telefoneBonito(c.telefone))} · cliente desde ${hora(c.criado).split(',')[0]}</div>
+    ${camposCliente(c)}
     <p class="erro" id="erro-cliente" role="alert"></p>
     <div class="acoes">
       <button type="button" class="botao perigo" id="apagar-cliente">Apagar cliente</button>
@@ -594,12 +760,15 @@ function abrirCliente(id) {
     </div>
   </form>`);
   const form = $('#form-cliente');
+  ligarCamposCliente(form);
+  if (focar) form[focar]?.focus();
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      await api('POST', `/api/clientes/${id}`, { nome: form.nome.value, etapa: form.etapa.value, anotacoes: form.anotacoes.value });
+      await api('POST', `/api/clientes/${id}`, lerCamposCliente(form));
       fecharModal();
       await atualizarClientes();
+      recado('Cliente salvo');
     } catch (err) { $('#erro-cliente').textContent = err.message; }
   });
   $('#apagar-cliente').addEventListener('click', async () => {
@@ -625,7 +794,7 @@ $('#form-respostas').addEventListener('submit', async (e) => {
   const dados = Object.fromEntries(['nome_loja', 'entrega', 'garantia', 'endereco', 'pagamento', 'horario', 'marcas_consulta'].map((k) => [k, form[k].value]));
   try {
     await api('POST', '/api/respostas', dados);
-    $('#ok-respostas').textContent = 'Salvo ✓';
+    $('#ok-respostas').textContent = 'Respostas salvas';
     setTimeout(() => { $('#ok-respostas').textContent = ''; }, 2500);
     await atualizarEstado();
   } catch (err) { avisar(err.message); }

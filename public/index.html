@@ -5,12 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#1f6f54">
   <title>Painel da loja</title>
+  <link rel="preload" href="/fontes/barlow-condensed-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/estilo.css">
 </head>
 <body>
   <div id="tela-login" class="login" hidden>
     <form id="form-login" class="cartao login-cartao">
-      <div class="login-logo" aria-hidden="true">🚲</div>
+      <div class="login-logo"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="16.5" r="3.5"/><circle cx="18.5" cy="16.5" r="3.5"/><path d="M5.5 16.5 9 9h6l3.5 7.5M9 9l3 7.5h-6.5M15 9l-1.5-3H11"/></svg></div>
       <h1>Painel da loja</h1>
       <p class="suave">Conversas, clientes e bikes em um lugar só.</p>
       <label>Senha <input type="password" name="senha" autocomplete="current-password" required></label>
@@ -23,11 +24,11 @@
   <div id="app" hidden>
     <header class="topo">
       <div class="topo-linha">
-        <div class="marca"><span aria-hidden="true">🚲</span> <span id="nome-loja">Painel</span></div>
+        <div class="marca"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="16.5" r="3.5"/><circle cx="18.5" cy="16.5" r="3.5"/><path d="M5.5 16.5 9 9h6l3.5 7.5M9 9l3 7.5h-6.5M15 9l-1.5-3H11"/></svg><span id="nome-loja">Painel</span></div>
         <button class="botao fantasma pequeno" id="sair" type="button">Sair</button>
       </div>
       <div class="controle-robo" id="controle-robo">
-        <span class="robo-rotulo">Robô</span>
+        <span class="lampada" id="robo-lampada" aria-hidden="true"></span><span class="robo-rotulo">Robô</span>
         <div class="segmentos" role="radiogroup" aria-label="Modo do robô">
           <button type="button" data-modo="ligado" role="radio">Ligado</button>
           <button type="button" data-modo="desligado" role="radio">Desligado</button>
@@ -44,19 +45,20 @@
     <div id="avisos" class="avisos"></div>
 
     <nav class="abas" aria-label="Seções">
-      <button type="button" data-aba="conversas" class="ativa"><span class="icone">💬</span><span>Conversas</span><b class="contador" id="cont-conversas" hidden></b></button>
-      <button type="button" data-aba="clientes"><span class="icone">👥</span><span>Clientes</span></button>
-      <button type="button" data-aba="bikes"><span class="icone">🚲</span><span>Bikes</span></button>
-      <button type="button" data-aba="respostas"><span class="icone">📝</span><span>Respostas</span></button>
+      <button type="button" data-aba="conversas" class="ativa"><span class="icone"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg></span><span>Conversas</span><b class="contador" id="cont-conversas" hidden></b></button>
+      <button type="button" data-aba="clientes"><span class="icone"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.8a3.3 3.3 0 0 1 0 6.4M18 14.8c1.8.8 3 2.6 3.5 5.2"/></svg></span><span>Clientes</span></button>
+      <button type="button" data-aba="bikes"><span class="icone"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="16.5" r="3.5"/><circle cx="18.5" cy="16.5" r="3.5"/><path d="M5.5 16.5 9 9h6l3.5 7.5M9 9l3 7.5h-6.5M15 9l-1.5-3H11"/></svg></span><span>Bikes</span></button>
+      <button type="button" data-aba="respostas"><span class="icone"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5z"/><path d="M9 11h6M9 15h6M14 3v5h5"/></svg></span><span>Respostas</span></button>
     </nav>
 
     <main>
       <section id="aba-conversas" class="aba">
         <div class="conversas" id="conversas">
           <aside class="coluna-lista">
-            <button type="button" class="botao primario largo" id="abrir-simulador">🧪 Simulador: falar como cliente</button>
+            <button type="button" class="botao primario largo" id="abrir-simulador">Simulador: falar como cliente</button>
             <div id="fila-consultar"></div>
             <h2 class="titulo-secao">Conversas</h2>
+            <input type="search" id="busca-conversas" class="busca" placeholder="Buscar nome ou telefone" aria-label="Buscar conversas">
             <ul class="lista" id="lista-conversas"></ul>
           </aside>
           <div class="coluna-conversa" id="conversa-aberta">
@@ -68,8 +70,14 @@
       <section id="aba-clientes" class="aba" hidden>
         <div class="barra">
           <h2 class="titulo-secao">Clientes</h2>
-          <div class="chips" id="filtro-etapas"></div>
+          <button type="button" class="botao primario" id="novo-cliente">+ Novo cliente</button>
         </div>
+        <div class="resumo-crm" id="resumo-crm" aria-live="polite"></div>
+        <div class="barra-busca">
+          <input type="search" id="busca-clientes" placeholder="Buscar por nome, telefone ou o que procura" aria-label="Buscar clientes">
+        </div>
+        <div class="chips" id="filtro-etapas"></div>
+        <p class="dica-arrastar suave pequeno">Arraste o cartão para mudar de etapa.</p>
         <div class="kanban" id="kanban"></div>
       </section>
 
@@ -107,7 +115,7 @@
         <strong>Simulador</strong>
         <div class="suave pequeno">Você é o cliente. Nada vai para o WhatsApp.</div>
       </div>
-      <button type="button" class="botao fantasma pequeno" id="fechar-simulador" aria-label="Fechar simulador">✕</button>
+      <button type="button" class="botao fantasma pequeno" id="fechar-simulador" aria-label="Fechar simulador">Fechar</button>
     </div>
     <div class="sim-cliente">
       <label>Nome <input id="sim-nome" value="Cliente teste"></label>
@@ -121,8 +129,8 @@
       <button class="botao primario" type="submit">Enviar</button>
     </form>
     <div class="sim-extras">
-      <button type="button" class="botao pequeno" id="sim-audio">🎤 Mandar áudio</button>
-      <button type="button" class="botao pequeno" id="sim-repetir">🔁 Repetir a última (teste de duplicada)</button>
+      <button type="button" class="botao pequeno" id="sim-audio">Mandar áudio</button>
+      <button type="button" class="botao pequeno" id="sim-repetir">Repetir a última (teste de duplicada)</button>
     </div>
   </div>
 

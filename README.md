@@ -23,4 +23,11 @@ Os dados ficam em `data/loja.db` (fora do git).
 - `src/server.js`: servidor. O WhatsApp entra depois como mais um "canal", sem mexer no resto.
 - `public/`: o painel (HTML, CSS e JS puro).
 
-O leitor de mensagens hoje é por palavras-chave (`src/core/interpretar.js`). Na etapa 5 a IA passa a gerar a mesma classificação, conferida por `validarClassificacao`; se falhar, a conversa vai para o Pedro.
+O leitor de mensagens padrão é por palavras-chave (`src/core/interpretar.js`). A IA (`src/ia/leitor.js`) gera a mesma classificação, conferida por `validarClassificacao`; se falhar, a conversa vai para o Pedro. Ela só liga com `IA_LIGADA=sim` e uma chave no `.env` (é paga; ver `.env.example`). `node scripts/avaliar-ia.js` compara os leitores nos casos de `test/casos-ia.json` (com `--ia` usa a IA e custa centavos).
+
+## CRM (aba Clientes)
+- Resumo no topo: em andamento, para retornar hoje, parados há 3+ dias e vendido no mês. Clicar em "retornar" ou "parados" filtra.
+- "+ Novo cliente" para quem chegou por fora do WhatsApp; o telefone vira o formato do WhatsApp e, se a pessoa chamar depois, cai no mesmo cadastro.
+- No computador, arraste o cartão entre colunas. Ao soltar em Vendido, o painel pede o valor da venda.
+- Cada cliente tem "Próximo contato" (com atalhos Amanhã / 3 dias / 1 semana), o que procura e anotações.
+- Bikes: "Duplicar" copia uma bike para cadastrar outro tamanho ou cor.

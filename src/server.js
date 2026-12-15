@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { criarBancoSqlite } from './dados/sqlite.js';
 import { criarLoja } from './app/loja.js';
 import { criarApi } from './app/api.js';
+import Anthropic from '@anthropic-ai/sdk';
 import { interpretarPorRegras } from './core/interpretar.js';
+import { criarLeitorIA } from './ia/leitor.js';
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -19,7 +21,7 @@ export function lerEnv(arquivo = path.join(RAIZ, '.env')) {
       if (r) env[r[1]] = r[2].replace(/^["']|["']$/g, '');
     }
   }
-  return { ...env, ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k in env || k.startsWith('PAINEL_') || ['PORTA', 'HOST', 'ESPERA_SEGUNDOS', 'PASTA_DADOS'].includes(k))) };
+  return { ...env, ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k in env || k.startsWith('PAINEL_') || k.startsWith('IA_') || k === 'ANTHROPIC_API_KEY' || ['PORTA', 'HOST', 'ESPERA_SEGUNDOS', 'PASTA_DADOS'].includes(k))) };
 }
 
 const TIPOS = {
@@ -37,9 +39,18 @@ export function iniciarServidor(env = lerEnv()) {
   fs.mkdirSync(pastaFotos, { recursive: true });
 
   const banco = criarBancoSqlite(path.join(pastaDados, 'loja.db'));
+  // IA só liga com IA_LIGADA=sim no .env (é paga: o Pedro aprova o custo antes).
+  const usarIA = String(env.IA_LIGADA ?? '').toLowerCase() === 'sim';
+  const interpretar = usarIA
+    ? criarLeitorIA({
+      cliente: new Anthropic({ ...(env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY } : {}), maxRetries: 1 }),
+      modelo: env.IA_MODELO || 'claude-opus-5-5',
+    })
+    : async (textos, ctx) => interpretarPorRegras(textos, ctx);
   const loja = criarLoja({
     banco,
-    interpretar: async (textos, ctx) => interpretarPorRegras(textos, ctx),
+    interpretar,
+    leitor: usarIA ? 'ia' : 'palavras',
     // WhatsApp ainda não está ligado (etapa 6). Por enquanto as respostas só aparecem no painel/simulador.
     canal: { enviar: async () => {} },
     esperaMs: Number(env.ESPERA_SEGUNDOS || 6) * 1000,

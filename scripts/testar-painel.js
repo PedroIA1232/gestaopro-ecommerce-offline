@@ -190,12 +190,89 @@ async function rodar(largura, altura, rotulo) {
     await semRolagemLateral(p, largura);
   });
 
+  await passo(`[${rotulo}] CRM: cadastrar cliente na mão, com retorno para hoje`, async () => {
+    const carla = `Carla ${rotulo}`;
+    await p.click('#novo-cliente');
+    await p.fill('#form-cliente [name=nome]', carla);
+    await p.fill('#form-cliente [name=telefone]', `(11) 9${largura}-7777`);
+    await p.fill('#form-cliente [name=procura]', 'Speed aro 700, até R$ 4.000');
+    await p.click('#form-cliente [data-dias="1"]');
+    assert.notEqual(await p.inputValue('#form-cliente [name=proximo_contato]'), '');
+    await p.click('#form-cliente button[type=submit]');
+    await p.waitForSelector(`.cartao-cliente:has-text("${carla}")`);
+    // telefone repetido é recusado
+    await p.click('#novo-cliente');
+    await p.fill('#form-cliente [name=nome]', 'Repetida');
+    await p.fill('#form-cliente [name=telefone]', `11 9${largura}7777`);
+    await p.click('#form-cliente button[type=submit]');
+    await p.waitForSelector('#erro-cliente:has-text("já está cadastrado")');
+    await p.click('#form-cliente [data-fechar]');
+    // retorno para hoje aparece no resumo
+    await p.click(`.cartao-cliente:has-text("${carla}")`);
+    await p.evaluate(() => { document.querySelector('#form-cliente [name=proximo_contato]').value = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date()); });
+    await p.click('#form-cliente button[type=submit]');
+    await p.waitForSelector(`.cartao-cliente:has-text("${carla}") .sinal.hoje`);
+    await p.click('#resumo-crm [data-rapido="retornar"]');
+    await p.waitForSelector('#resumo-crm [data-rapido="retornar"].ativo');
+    const visiveis = await p.locator('#kanban .cartao-cliente').count();
+    assert.ok(visiveis >= 1 && visiveis < loja.listarClientes().length, 'filtro esconde quem não tem retorno');
+    assert.equal(await p.locator('#kanban .cartao-cliente:not(:has(.sinal.hoje)):not(:has(.sinal.atrasado))').count(), 0, 'filtro "retornar hoje" só mostra quem tem retorno');
+    await p.waitForSelector(`#kanban .cartao-cliente:has-text("${carla}")`);
+    await foto('crm-retornar');
+    await p.click('#resumo-crm [data-rapido="retornar"]');
+  });
+
+  await passo(`[${rotulo}] CRM: busca por nome e por telefone`, async () => {
+    await p.fill('#busca-clientes', bruno.toLowerCase());
+    await p.waitForFunction(() => document.querySelectorAll('#kanban .cartao-cliente').length === 1);
+    await p.fill('#busca-clientes', telefone2.slice(-6));
+    await p.waitForSelector(`#kanban .cartao-cliente:has-text("${bruno}")`);
+    assert.equal(await p.locator('#kanban .cartao-cliente').count(), 1);
+    await p.fill('#busca-clientes', '');
+  });
+
+  if (rotulo === 'notebook') {
+    await passo(`[${rotulo}] CRM: arrastar para Vendido pede o valor e soma no mês`, async () => {
+      await p.dragAndDrop(`.cartao-cliente:has-text("${ana}")`, '[data-coluna="Vendido"]');
+      await p.waitForSelector('#form-cliente [name=valor_venda]:focus');
+      await p.fill('#form-cliente [name=valor_venda]', '1.899,00');
+      await p.click('#form-cliente button[type=submit]');
+      await p.waitForSelector(`[data-coluna="Vendido"] .cartao-cliente:has-text("${ana}") .valor:has-text("R$ 1.899,00")`);
+      await p.waitForSelector('#resumo-crm .venda:has-text("R$ 1.899,00")');
+      await foto('crm-vendido');
+    });
+
+    await passo(`[${rotulo}] Bikes: duplicar em outro tamanho`, async () => {
+      await p.click('.abas [data-aba=bikes]');
+      const antes = loja.listarBikes().length;
+      await p.locator('.cartao-bike:has-text("Alpha 29") [data-duplicar]').first().click();
+      await p.waitForSelector('#form-bike');
+      assert.equal(await p.inputValue('#form-bike [name=modelo]'), 'Alpha 29');
+      await p.selectOption('#form-bike [name=tamanho]', 'G');
+      await p.click('#form-bike button[type=submit]');
+      await p.waitForSelector('#modal:not([open])', { state: 'attached' });
+      assert.equal(loja.listarBikes().length, antes + 1);
+      await p.click('.abas [data-aba=clientes]');
+    });
+  }
+
+  await passo(`[${rotulo}] Conversas: busca filtra a lista`, async () => {
+    await p.click('.abas [data-aba=conversas]');
+    if (await p.isVisible('#voltar-lista')) await p.click('#voltar-lista');
+    await p.fill('#busca-conversas', bruno);
+    await p.waitForFunction(() => document.querySelectorAll('#lista-conversas [data-conversa]').length === 1);
+    await p.fill('#busca-conversas', 'ninguem-com-esse-nome');
+    await p.waitForSelector('#lista-conversas .vazio:has-text("Nenhuma conversa")');
+    await p.fill('#busca-conversas', '');
+    await p.click('.abas [data-aba=clientes]');
+  });
+
   await passo(`[${rotulo}] Respostas salvam e o robô usa`, async () => {
     await p.click('.abas [data-aba=respostas]');
     await p.waitForFunction(() => document.querySelector('#form-respostas [name=nome_loja]').value !== '');
     await p.fill('#form-respostas [name=garantia]', 'Garantia de 1 ano no quadro.');
     await p.click('#form-respostas button[type=submit]');
-    await p.waitForSelector('#ok-respostas:has-text("Salvo")');
+    await p.waitForSelector('#ok-respostas:has-text("salvas")');
     assert.equal(loja.config().respostas.garantia, 'Garantia de 1 ano no quadro.');
     await semRolagemLateral(p, largura);
     await foto('respostas');
