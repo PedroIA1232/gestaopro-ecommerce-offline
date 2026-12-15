@@ -68,3 +68,12 @@ test('aro e altura absurdos da IA são barrados pela conferência', async () => 
   const c = await criarLeitorIA({ cliente: cli, modelo: 'claude-haiku-5-5' })(['oi'], {});
   assert.equal(validarClassificacao(c).ok, false);
 });
+
+test('o modelo padrão é o Sonnet 5.5 (escolha do Pedro) e também tem a troca automática', async () => {
+  const cli = clienteFalso(ok(vazio));
+  await criarLeitorIA({ cliente: cli })(['oi'], {});
+  const p = cli.pedidos[0].params;
+  assert.equal(p.model, 'claude-sonnet-5-5');
+  assert.deepEqual(p.betas, ['server-side-fallback-2026-07-01']);
+  assert.equal(p.fallbacks, 'default');
+});

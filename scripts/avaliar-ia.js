@@ -34,7 +34,7 @@ async function avaliar(nome, ler) {
 await avaliar('Leitor por palavras-chave', async (t, ctx) => interpretarPorRegras(t, ctx));
 if (process.argv.includes('--ia')) {
   const env = lerEnv();
-  const modelo = env.IA_MODELO || 'claude-opus-5-5';
+  const modelo = env.IA_MODELO || 'claude-sonnet-5-5';
   const cliente = new Anthropic({ ...(env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY } : {}), maxRetries: 1 });
   await avaliar(`IA (${modelo})`, criarLeitorIA({ cliente, modelo }));
 }

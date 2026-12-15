@@ -63,7 +63,7 @@ function montarPedido(textos, { marcas = [], perfil = {}, historico = [] } = {})
 // Modelos que aceitam a troca automática para outro modelo quando recusam um pedido.
 const ACEITA_TROCA = /^claude-(opus-5|fable-5|sonnet-5-5)/;
 
-export function criarLeitorIA({ cliente, modelo = 'claude-opus-5-5', esforco = 'low', limiteMs = 25000 }) {
+export function criarLeitorIA({ cliente, modelo = 'claude-sonnet-5-5', esforco = 'low', limiteMs = 25000 }) {
   if (!cliente) throw new Error('Falta o cliente da Anthropic.');
   return async function lerComIA(textos, contexto = {}) {
     const params = {
