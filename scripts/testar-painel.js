@@ -1,0 +1,228 @@
+// Teste de ponta a ponta do painel num navegador de verdade (Playwright + Chromium).
+// Sobe um servidor separado, com banco temporário, e usa o painel como o Pedro usaria.
+// Uso: npm run test:painel   (pasta das fotos de tela: PASTA_FOTOS=... ; padrão: ./dist/telas)
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { iniciarServidor } from '../src/server.js';
+import { carregarExemplos } from '../src/app/exemplos.js';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+
+const pastaDados = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-teste-'));
+const pastaFotos = path.resolve(process.env.PASTA_FOTOS || 'dist/telas');
+fs.mkdirSync(pastaFotos, { recursive: true });
+const SENHA = 'senha-do-teste';
+const { servidor, loja, porta } = await iniciarServidor({
+  PAINEL_SENHA: SENHA, PORTA: '0', HOST: '127.0.0.1', ESPERA_SEGUNDOS: '2', PASTA_DADOS: pastaDados,
+});
+carregarExemplos(loja);
+const base = `http://127.0.0.1:${servidor.address().port || porta}`;
+
+const navegador = await chromium.launch();
+let falhas = 0;
+const passo = async (nome, fn) => {
+  try { await fn(); console.log(`ok  - ${nome}`); } catch (e) { falhas += 1; console.log(`FALHOU - ${nome}\n      ${e.message.split('\n')[0]}`); }
+};
+
+async function semRolagemLateral(pagina, largura) {
+  const w = await pagina.evaluate(() => document.documentElement.scrollWidth);
+  assert.ok(w <= largura, `página mais larga que a tela: ${w}px > ${largura}px`);
+}
+
+async function rodar(largura, altura, rotulo) {
+  const contexto = await navegador.newContext({ viewport: { width: largura, height: altura }, deviceScaleFactor: 2, locale: 'pt-BR' });
+  const p = await contexto.newPage();
+  const errosJs = [];
+  p.on('pageerror', (e) => errosJs.push(e.message));
+  const foto = (nome) => p.screenshot({ path: path.join(pastaFotos, `${rotulo}-${nome}.png`) });
+  const telefone = `55119${largura}0001`;
+  const telefone2 = `55119${largura}0002`;
+  const ana = `Ana ${rotulo}`;
+  const bruno = `Bruno ${rotulo}`;
+
+  await p.goto(base);
+  await passo(`[${rotulo}] senha errada não entra`, async () => {
+    await p.fill('#form-login [name=senha]', 'errada');
+    await p.click('#form-login button[type=submit]');
+    await p.waitForSelector('#erro-login:has-text("Senha incorreta")');
+  });
+  await passo(`[${rotulo}] senha certa entra`, async () => {
+    await p.fill('#form-login [name=senha]', SENHA);
+    await p.click('#form-login button[type=submit]');
+    await p.waitForSelector('#app:not([hidden])');
+    await p.waitForSelector('#robo-status:has-text("respondendo agora")');
+  });
+
+  await passo(`[${rotulo}] aba Bikes mostra as bikes de exemplo`, async () => {
+    await p.click('.abas [data-aba=bikes]');
+    await p.waitForSelector('.cartao-bike');
+    assert.equal(await p.locator('.cartao-bike').count(), loja.listarBikes().length);
+    assert.ok(loja.listarBikes().length >= 12);
+    await semRolagemLateral(p, largura);
+    await foto('bikes');
+  });
+
+  if (rotulo === 'notebook') {
+    await passo(`[${rotulo}] cadastro recusa parcelado menor que à vista`, async () => {
+      await p.click('#nova-bike');
+      await p.fill('#form-bike [name=marca]', 'Teste');
+      await p.fill('#form-bike [name=modelo]', 'Errada');
+      await p.fill('#form-bike [name=preco_vista]', '2.000,00');
+      await p.fill('#form-bike [name=parcelas]', '10');
+      await p.fill('#form-bike [name=parcela_valor]', '150,00');
+      await p.waitForSelector('#total-parcelado.ruim');
+      await foto('bike-recusada');
+      await p.click('#form-bike button[type=submit]');
+      await p.waitForSelector('#erro-bike:has-text("parcelado")');
+      await p.fill('#form-bike [name=parcela_valor]', '210,00');
+      await p.click('#form-bike button[type=submit]');
+      await p.waitForSelector('#modal:not([open])', { state: 'attached' });
+      await p.waitForSelector('.cartao-bike:has-text("Teste Errada")');
+    });
+  }
+
+  if (rotulo === 'notebook') {
+    await passo(`[${rotulo}] seminova marcada como vendida (com confirmação na tela)`, async () => {
+      await p.click('.cartao-bike:has-text("seminova") [data-vendida]');
+      await p.waitForSelector('#confirmar[open]');
+      await p.click('#confirmar-sim');
+      await p.waitForSelector('.cartao-bike:has-text("Pro 29 (seminova)") .selo:has-text("vendida")');
+    });
+  }
+
+  await passo(`[${rotulo}] simulador: 3 mensagens seguidas, 1 resposta com bikes do cadastro`, async () => {
+    await p.click('.abas [data-aba=conversas]');
+    await p.click('#abrir-simulador');
+    await p.fill('#sim-nome', ana);
+    await p.fill('#sim-telefone', telefone);
+    for (const t of ['oi', 'quero bike pra trilha', 'tenho 1,70, até 3 mil']) {
+      await p.fill('#sim-texto', t);
+      await p.press('#sim-texto', 'Enter');
+      await p.waitForSelector(`#sim-mensagens .bolha:has-text("${t}")`);
+    }
+    await p.waitForSelector('#sim-mensagens .bolha.saida:has-text("Trilhar Pro 29")', { timeout: 15000 });
+    await p.waitForTimeout(2500);
+    const conv = loja.listarConversas().find((c) => c.telefone === telefone);
+    const msgs = loja.obterConversa(conv.id).mensagens.filter((m) => m.autor === 'robo');
+    assert.equal(new Set(msgs.map((m) => m.lote)).size, 1, 'mais de uma resposta');
+    const texto = await p.textContent('#sim-mensagens');
+    assert.match(texto, /assistente virtual/);
+    assert.match(texto, /R\$ 2\.799,00/);
+    assert.match(texto, /12x de R\$ 249,90/);
+    await foto('simulador-oferta');
+  });
+
+  await passo(`[${rotulo}] mensagem repetida não é processada de novo`, async () => {
+    const antes = await p.locator('#sim-mensagens .bolha').count();
+    await p.click('#sim-repetir');
+    await p.waitForSelector('#sim-mensagens .aviso:has-text("repetida")');
+    await p.waitForTimeout(3000);
+    assert.equal(await p.locator('#sim-mensagens .bolha').count(), antes);
+  });
+
+  await passo(`[${rotulo}] "vou levar" chama o Pedro e aparece aviso`, async () => {
+    await p.fill('#sim-texto', 'vou levar a Pro 29');
+    await p.press('#sim-texto', 'Enter');
+    await p.waitForSelector('#sim-mensagens .bolha.saida:has-text("chamar o Pedro")', { timeout: 15000 });
+    await p.click('#fechar-simulador');
+    await p.waitForSelector(`.aviso:has-text("${ana} quer fechar")`, { timeout: 6000 });
+    await foto('aviso-fechar');
+  });
+
+  await passo(`[${rotulo}] Pedro responde pelo painel e o robô se cala`, async () => {
+    await p.click(`.aviso:has-text("${ana} quer fechar") [data-abrir-conversa]`);
+    await p.waitForSelector('#conversa-aberta .faixa:has-text("esperando você")');
+    await p.fill('#resposta-pedro', 'Oi Ana! Aqui é o Pedro, vamos fechar?');
+    await p.click('#form-responder button[type=submit]');
+    await p.waitForSelector('#mensagens .bolha.pedro:has-text("vamos fechar")');
+    assert.equal(await p.isChecked('#robo-conversa'), false);
+    await semRolagemLateral(p, largura);
+    await foto('conversa');
+  });
+
+  await passo(`[${rotulo}] marca sob consulta vai para a fila e o Pedro envia`, async () => {
+    if (rotulo === 'celular') await p.click('#voltar-lista');
+    await p.click('#abrir-simulador');
+    await p.click('#sim-novo');
+    await p.fill('#sim-nome', bruno);
+    await p.fill('#sim-telefone', telefone2);
+    await p.fill('#sim-texto', 'vocês têm Scott aro 29? tenho 1,80 e até 6 mil');
+    await p.press('#sim-texto', 'Enter');
+    await p.waitForSelector('#sim-mensagens .bolha.saida:has-text("Pedro vai consultar")', { timeout: 15000 });
+    await p.click('#fechar-simulador');
+    await p.waitForSelector(`#fila-consultar .item-fila:has-text("${bruno}")`, { timeout: 6000 });
+    await foto('fila-consultar');
+    await p.click(`#fila-consultar .item-fila:has-text("${bruno}") [data-consulta]`);
+    await p.waitForSelector('#form-bike .pedido:has-text("Scott")');
+    assert.equal(await p.inputValue('#form-bike [name=marca]'), 'Scott');
+    await p.fill('#form-bike [name=modelo]', 'Scale 970');
+    await p.selectOption('#form-bike [name=tamanho]', 'G');
+    await p.fill('#form-bike [name=marchas]', '12');
+    await p.fill('#form-bike [name=preco_vista]', '5.490,00');
+    await p.fill('#form-bike [name=parcelas]', '10');
+    await p.fill('#form-bike [name=parcela_valor]', '589,00');
+    await foto('lancar-consulta');
+    await p.click('#form-bike button[type=submit]');
+    await p.waitForSelector('#modal:not([open])', { state: 'attached' });
+    await p.waitForFunction(() => !document.querySelector('#fila-consultar .item-fila'));
+    const conv = loja.listarConversas().find((c) => c.telefone === telefone2);
+    const ultimas = loja.obterConversa(conv.id).mensagens.map((m) => m.texto).join('\n');
+    assert.match(ultimas, /Scott Scale 970/);
+    assert.match(ultimas, /R\$ 5\.490,00/);
+  });
+
+  await passo(`[${rotulo}] CRM mostra os clientes e muda etapa`, async () => {
+    await p.click('.abas [data-aba=clientes]');
+    await p.waitForSelector(`.cartao-cliente:has-text("${ana}")`);
+    if (rotulo === 'celular') {
+      await p.click('#filtro-etapas [data-etapa="Todos"]');
+    }
+    await foto('clientes');
+    await p.click(`.cartao-cliente:has-text("${ana}")`);
+    await p.selectOption('#form-cliente [name=etapa]', 'Negociando');
+    await p.fill('#form-cliente [name=anotacoes]', 'Vem buscar sábado.');
+    await p.click('#form-cliente button[type=submit]');
+    await p.waitForSelector(`[data-coluna="Negociando"] .cartao-cliente:has-text("${ana}")`);
+    await semRolagemLateral(p, largura);
+  });
+
+  await passo(`[${rotulo}] Respostas salvam e o robô usa`, async () => {
+    await p.click('.abas [data-aba=respostas]');
+    await p.waitForFunction(() => document.querySelector('#form-respostas [name=nome_loja]').value !== '');
+    await p.fill('#form-respostas [name=garantia]', 'Garantia de 1 ano no quadro.');
+    await p.click('#form-respostas button[type=submit]');
+    await p.waitForSelector('#ok-respostas:has-text("Salvo")');
+    assert.equal(loja.config().respostas.garantia, 'Garantia de 1 ano no quadro.');
+    await semRolagemLateral(p, largura);
+    await foto('respostas');
+  });
+
+  await passo(`[${rotulo}] liga e desliga do robô no topo, por horário`, async () => {
+    await p.click('#controle-robo [data-modo=horario]');
+    await p.waitForSelector('#robo-horario:not([hidden])');
+    assert.equal(loja.config().robo.modo, 'horario');
+    await foto('robo-horario');
+    await p.click('#controle-robo [data-modo=ligado]');
+    await p.waitForSelector('#robo-horario[hidden]', { state: 'attached' });
+  });
+
+  await passo(`[${rotulo}] sem erros de JavaScript na página`, async () => {
+    assert.deepEqual(errosJs, []);
+  });
+  await contexto.close();
+}
+
+try {
+  await rodar(1280, 800, 'notebook');
+  await rodar(390, 844, 'celular');
+} finally {
+  await navegador.close();
+  servidor.close();
+  fs.rmSync(pastaDados, { recursive: true, force: true });
+}
+console.log(falhas ? `\n${falhas} passo(s) falharam.` : `\nTodos os passos passaram. Fotos de tela em ${pastaFotos}`);
+process.exit(falhas ? 1 : 0);

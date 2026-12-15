@@ -1,0 +1,35 @@
+// Confere a demonstração de arquivo único (dist/painel-demo.html) num navegador de verdade.
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const navegador = await chromium.launch();
+const p = await navegador.newPage({ viewport: { width: 390, height: 844 } });
+const erros = [];
+p.on('pageerror', (e) => erros.push(e.message));
+await p.goto(`file://${path.resolve('dist/painel-demo.html')}`);
+await p.waitForSelector('#dica-login:has-text("demo123")');
+await p.fill('#form-login [name=senha]', 'demo123');
+await p.click('#form-login button[type=submit]');
+await p.waitForSelector('#app:not([hidden])');
+await p.click('#abrir-simulador');
+await p.fill('#sim-texto', 'oi, quero bike pra cidade, tenho 1,65, até 1.500 reais');
+await p.press('#sim-texto', 'Enter');
+await p.waitForSelector('#sim-mensagens .bolha.saida:has-text("Rota Urbana 26")', { timeout: 15000 });
+await p.click('#fechar-simulador');
+await p.click('.abas [data-aba=clientes]');
+await p.click('.cartao-cliente');
+await p.click('#apagar-cliente');
+await p.waitForSelector('#confirmar[open]');
+await p.click('#confirmar-sim');
+await p.waitForFunction(() => !document.querySelector('.cartao-cliente'));
+await p.reload();
+await p.fill('#form-login [name=senha]', 'demo123');
+await p.click('#form-login button[type=submit]');
+await p.waitForSelector('#app:not([hidden])');
+await p.click('.abas [data-aba=bikes]');
+assert.equal(await p.locator('.cartao-bike').count(), 12);
+assert.deepEqual(erros, []);
+console.log('Demonstração ok: login, simulador, apagar cliente com confirmação e dados mantidos ao recarregar.');
+await navegador.close();

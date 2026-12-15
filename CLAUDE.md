@@ -1,0 +1,22 @@
+# Chatbot de vendas de bikes com CRM
+
+O dono é o Pedro. Ele vende bikes pelo WhatsApp e não é programador: fale em português simples, sem jargão, e faça você mesmo as escolhas técnicas, avisando em uma linha.
+
+## Estado atual
+Etapas 1 a 4 do plano prontas e testadas (15/12/2026): regras do robô, dados e CRM, painel e simulador.
+WhatsApp, IA e servidor ainda **não** foram ligados. O leitor de mensagens hoje é por palavras-chave.
+Demonstração privada no navegador: https://claude.ai/artifact/LT4PM2xWDrzdtGbEKvd23y (senha demo123).
+Antes de mexer, rode `npm test` e `npm run test:painel`. Veja o README.
+
+## Leia antes de começar
+1. `docs/projeto.md`: o que o sistema faz (aprovado pelo Pedro)
+2. `docs/plano.md`: ordem de construção e testes
+
+## Regras que não mudam
+- Preço e parcela saem do cadastro, nunca do texto da IA.
+- O robô só responde quem chamou. Não dispara mensagem e não responde grupo.
+- Se o Pedro responder, o robô se cala naquela conversa até ser religado.
+- Conexão por QR Code só em chip separado, nunca no número principal. Ela não é oficial e há risco de bloqueio.
+- Não contratar nem ligar nada pago sem mostrar o valor e o Pedro aprovar.
+- Senhas e chaves ficam em `.env`, fora do git.
+- Só diga que algo funciona depois de testar.

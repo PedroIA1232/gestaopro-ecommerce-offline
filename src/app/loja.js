@@ -1,0 +1,356 @@
+// Núcleo do sistema: recebe mensagens, chama as regras, grava conversas e CRM.
+// Não sabe nada de WhatsApp, de IA nem do painel: eles entram como "peças" (canal, interpretar, banco).
+
+import { decidir, resumoPerfil } from '../core/regras.js';
+import { validarClassificacao } from '../core/interpretar.js';
+import { validarBike, textoBike } from '../core/bikes.js';
+import { roboLigado, lerHora } from '../core/horario.js';
+import { CONFIG_PADRAO, ETAPAS } from '../core/config.js';
+import { ErroDuplicado } from '../dados/esquema.js';
+
+export class ErroUsuario extends Error {
+  constructor(mensagem, status = 400) { super(mensagem); this.status = status; }
+}
+
+const soDigitos = (t) => String(t ?? '').replace(/\D/g, '');
+
+export function criarLoja({ banco, interpretar, canal = { enviar: async () => {} }, agora = () => Date.now(), esperaMs = 6000 }) {
+  const processando = new Set();
+
+  // ---------- Configuração ----------
+  function lerConfig(chave) {
+    const linha = banco.listar('config', { chave })[0];
+    return linha ? linha.valor : structuredClone(CONFIG_PADRAO[chave]);
+  }
+  function gravarConfig(chave, valor) {
+    const linha = banco.listar('config', { chave })[0];
+    if (linha) banco.atualizar('config', linha.id, { valor });
+    else banco.inserir('config', { chave, valor });
+    return valor;
+  }
+  function config() {
+    return { robo: lerConfig('robo'), respostas: lerConfig('respostas'), marcas_consulta: lerConfig('marcas_consulta') };
+  }
+  function salvarRobo(dados) {
+    const atual = lerConfig('robo');
+    const novo = { ...atual, ...dados };
+    if (!['ligado', 'desligado', 'horario'].includes(novo.modo)) throw new ErroUsuario('Modo do robô inválido.');
+    if (novo.modo === 'horario' && (lerHora(novo.inicio) === null || lerHora(novo.fim) === null)) {
+      throw new ErroUsuario('Horário inválido. Use o formato 18:00.');
+    }
+    return gravarConfig('robo', { modo: novo.modo, inicio: novo.inicio, fim: novo.fim });
+  }
+  function salvarRespostas(dados) {
+    const atual = lerConfig('respostas');
+    const novo = { ...atual };
+    for (const k of Object.keys(CONFIG_PADRAO.respostas)) if (dados[k] !== undefined) novo[k] = String(dados[k]).trim().slice(0, 1500);
+    return gravarConfig('respostas', novo);
+  }
+  function salvarMarcasConsulta(lista) {
+    const limpa = [...new Set((Array.isArray(lista) ? lista : String(lista).split(','))
+      .map((m) => String(m).trim()).filter(Boolean))];
+    return gravarConfig('marcas_consulta', limpa);
+  }
+  const roboLigadoAgora = () => roboLigado(lerConfig('robo'), agora());
+
+  // ---------- Alertas ----------
+  function criarAlerta(tipo, texto, conversa_id = null) {
+    return banco.inserir('alertas', { tipo, texto, conversa_id, lido: false, criado: agora() });
+  }
+  const listarAlertas = ({ todos = false } = {}) => banco.listar('alertas', todos ? {} : { lido: false }).reverse();
+  const marcarAlertaLido = (id) => banco.atualizar('alertas', Number(id), { lido: true });
+
+  // ---------- Clientes e conversas ----------
+  function clienteDaConversa(conv) { return banco.obter('clientes', conv.cliente_id); }
+  const nomeCliente = (c) => c?.nome || c?.telefone || 'Cliente';
+
+  function acharOuCriarConversa(telefone, nome, canalNome) {
+    let cliente = banco.listar('clientes', { telefone })[0];
+    if (!cliente) {
+      cliente = banco.inserir('clientes', {
+        telefone, nome: nome || '', procura: '', etapa: 'Novo', anotacoes: '', criado: agora(), atualizado: agora(), etapa_em: agora(),
+      });
+    } else if (nome && !cliente.nome) {
+      cliente = banco.atualizar('clientes', cliente.id, { nome });
+    }
+    let conversa = banco.listar('conversas', { cliente_id: cliente.id })[0];
+    if (!conversa) {
+      conversa = banco.inserir('conversas', {
+        cliente_id: cliente.id, robo_ativo: true, perfil: {}, ofertadas: [], pendente: false, aguardando_pedro: false,
+        ultima_entrada: 0, ultima_lida: 0, versao_pedro: 0, apresentou: false, canal: canalNome, atualizado: agora(),
+      });
+    }
+    return { cliente, conversa };
+  }
+
+  // Chega mensagem do cliente (do WhatsApp ou do simulador).
+  function receberMensagem({ telefone, nome = '', ext_id = null, tipo = 'texto', texto = '', grupo = false, canal: canalNome = 'whatsapp' }) {
+    if (grupo) return { ignorada: 'grupo' };
+    const tel = soDigitos(telefone);
+    if (tel.length < 8) throw new ErroUsuario('Número de telefone inválido.');
+    return banco.transacao(() => {
+      const { cliente, conversa } = acharOuCriarConversa(tel, String(nome).trim().slice(0, 80), canalNome);
+      if (ext_id && banco.listar('mensagens', { conversa_id: conversa.id, ext_id: String(ext_id) }).length) {
+        return { duplicada: true, conversa_id: conversa.id };
+      }
+      try {
+        banco.inserir('mensagens', {
+          conversa_id: conversa.id, ext_id: ext_id ? String(ext_id) : null, direcao: 'entrada', autor: 'cliente',
+          tipo: ['texto', 'audio', 'imagem'].includes(tipo) ? tipo : 'texto', texto: String(texto ?? '').slice(0, 4000), fotos: [], lote: null, criado: agora(),
+        });
+      } catch (e) {
+        if (e instanceof ErroDuplicado) return { duplicada: true, conversa_id: conversa.id };
+        throw e;
+      }
+      banco.atualizar('conversas', conversa.id, { pendente: true, ultima_entrada: agora(), atualizado: agora() });
+      banco.atualizar('clientes', cliente.id, { atualizado: agora() });
+      return { duplicada: false, conversa_id: conversa.id };
+    });
+  }
+
+  const entradasNaoLidas = (conv) => banco.listar('mensagens', { conversa_id: conv.id, direcao: 'entrada' }).filter((m) => m.id > conv.ultima_lida);
+
+  async function enviar(conv, mensagens, autor) {
+    const cliente = clienteDaConversa(conv);
+    const lote = `${conv.id}-${agora()}-${Math.random().toString(36).slice(2, 7)}`;
+    for (const m of mensagens) {
+      banco.inserir('mensagens', {
+        conversa_id: conv.id, ext_id: null, direcao: 'saida', autor, tipo: 'texto', texto: m.texto, fotos: m.fotos ?? [], lote, criado: agora(),
+      });
+      await canal.enviar(cliente.telefone, { texto: m.texto, fotos: m.fotos ?? [] });
+    }
+    banco.atualizar('conversas', conv.id, { atualizado: agora() });
+  }
+
+  // Passa pelas conversas que já esperaram o cliente terminar de digitar.
+  async function processarPendentes() {
+    const prontas = banco.listar('conversas', { pendente: true })
+      .filter((c) => agora() - c.ultima_entrada >= esperaMs && !processando.has(c.id));
+    const resultados = [];
+    for (const c of prontas) resultados.push(await processarConversa(c.id));
+    return resultados;
+  }
+
+  async function processarConversa(id) {
+    if (processando.has(id)) return { acao: 'ocupado' };
+    processando.add(id);
+    try {
+      let conv = banco.obter('conversas', id);
+      if (!conv) return { acao: 'nada' };
+      if (!conv.robo_ativo || !roboLigadoAgora()) {
+        banco.atualizar('conversas', id, { pendente: false, aguardando_pedro: entradasNaoLidas(conv).length > 0 });
+        return { acao: 'para_o_pedro' };
+      }
+      const novas = entradasNaoLidas(conv);
+      if (!novas.length) { banco.atualizar('conversas', id, { pendente: false }); return { acao: 'nada' }; }
+      const versaoPedro = conv.versao_pedro;
+      const ultimoId = novas.at(-1).id;
+      const cfg = config();
+      const bikes = banco.listar('bikes');
+      const marcas = [...new Set([...cfg.marcas_consulta, ...bikes.map((b) => b.marca)])];
+      const textos = novas.filter((m) => m.tipo === 'texto').map((m) => m.texto);
+      const temAudio = novas.some((m) => m.tipo === 'audio');
+
+      let classificacao;
+      try {
+        const bruta = await interpretar(textos.length ? textos : [''], { marcas, perfil: conv.perfil });
+        const v = validarClassificacao(bruta);
+        if (!v.ok) throw new Error(`resposta fora do formato (${v.erro})`);
+        classificacao = v.valor;
+      } catch (e) {
+        const atual = banco.obter('conversas', id);
+        if (!atual) return { acao: 'nada' };
+        banco.atualizar('conversas', id, { pendente: false, robo_ativo: false, aguardando_pedro: true });
+        criarAlerta('falha_ia', `O robô não conseguiu entender ${nomeCliente(clienteDaConversa(atual))} (${e.message}). A conversa ficou para você.`, id);
+        return { acao: 'falha' };
+      }
+
+      // Enquanto pensava: o Pedro respondeu? Desligaram o robô? O cliente mandou mais coisa?
+      conv = banco.obter('conversas', id);
+      if (!conv) return { acao: 'nada' };
+      if (conv.versao_pedro !== versaoPedro || !conv.robo_ativo || !roboLigadoAgora()) return { acao: 'desistiu' };
+      if (entradasNaoLidas(conv).some((m) => m.id > ultimoId)) return { acao: 'adiado' };
+
+      const consultaPendente = banco.listar('consultas', { conversa_id: id, status: 'pendente' })[0] ?? null;
+      const d = decidir({
+        classificacao, perfil: conv.perfil, bikes, config: cfg, primeiraResposta: !conv.apresentou,
+        ofertadas: conv.ofertadas, temAudio, consultaPendente,
+      });
+
+      banco.atualizar('conversas', id, {
+        ultima_lida: ultimoId, pendente: false, perfil: d.perfil, apresentou: conv.apresentou || d.mensagens.length > 0,
+        ofertadas: [...new Set([...conv.ofertadas, ...d.ofertadas])],
+        ...(d.acao === 'chamar_pedro' ? { robo_ativo: false, aguardando_pedro: true } : { aguardando_pedro: false }),
+      });
+      const cliente = clienteDaConversa(conv);
+      const camposCliente = { procura: resumoPerfil(d.perfil) || cliente.procura };
+      if (d.avancarEtapa && cliente.etapa === 'Novo') Object.assign(camposCliente, { etapa: 'Escolhendo', etapa_em: agora() });
+      banco.atualizar('clientes', cliente.id, camposCliente);
+
+      if (d.consulta) {
+        if (consultaPendente) banco.atualizar('consultas', consultaPendente.id, { pedido: d.consulta.pedido, perfil: d.consulta.perfil });
+        else banco.inserir('consultas', { conversa_id: id, cliente_id: cliente.id, pedido: d.consulta.pedido, perfil: d.consulta.perfil, status: 'pendente', bike_id: null, criado: agora() });
+        if (!consultaPendente) criarAlerta('consulta', `${nomeCliente(cliente)} pediu: ${d.consulta.pedido}. Está em "A consultar".`, id);
+      }
+      if (d.alerta) criarAlerta(d.acao === 'chamar_pedro' ? 'chamar' : 'info', `${nomeCliente(cliente)} ${d.alerta}.`, id);
+
+      await enviar(conv, d.mensagens, 'robo');
+      return { acao: d.acao };
+    } finally {
+      processando.delete(id);
+    }
+  }
+
+  // ---------- Pedro ----------
+  function pedroAssumiu(conv) {
+    const ultimaEntrada = banco.listar('mensagens', { conversa_id: conv.id, direcao: 'entrada' }).at(-1);
+    banco.atualizar('conversas', conv.id, {
+      robo_ativo: false, versao_pedro: conv.versao_pedro + 1, pendente: false, aguardando_pedro: false,
+      ultima_lida: Math.max(conv.ultima_lida, ultimaEntrada?.id ?? 0),
+    });
+  }
+
+  async function responderComoPedro(conversaId, texto, fotos = []) {
+    const conv = banco.obter('conversas', Number(conversaId));
+    if (!conv) throw new ErroUsuario('Conversa não encontrada.', 404);
+    const t = String(texto ?? '').trim();
+    if (!t && !fotos.length) throw new ErroUsuario('Escreva a mensagem.');
+    pedroAssumiu(conv); // primeiro cala o robô, depois envia
+    await enviar(banco.obter('conversas', conv.id), [{ texto: t, fotos }], 'pedro');
+    return { ok: true };
+  }
+
+  // Para a etapa 6: Pedro respondeu direto pelo celular da loja.
+  function registrarRespostaDoCelular(telefone, texto) {
+    const cliente = banco.listar('clientes', { telefone: soDigitos(telefone) })[0];
+    const conv = cliente && banco.listar('conversas', { cliente_id: cliente.id })[0];
+    if (!conv) return { ok: false };
+    pedroAssumiu(conv);
+    banco.inserir('mensagens', { conversa_id: conv.id, ext_id: null, direcao: 'saida', autor: 'pedro', tipo: 'texto', texto, fotos: [], lote: `cel-${agora()}`, criado: agora() });
+    return { ok: true };
+  }
+
+  function ligarRoboNaConversa(conversaId, ativo) {
+    const conv = banco.obter('conversas', Number(conversaId));
+    if (!conv) throw new ErroUsuario('Conversa não encontrada.', 404);
+    const campos = { robo_ativo: Boolean(ativo) };
+    if (ativo) {
+      campos.aguardando_pedro = false;
+      // Se o cliente mandou algo que ninguém respondeu, o robô responde.
+      if (entradasNaoLidas(conv).length) Object.assign(campos, { pendente: true });
+    }
+    return banco.atualizar('conversas', conv.id, campos);
+  }
+
+  function listarConversas() {
+    return banco.listar('conversas').map((conv) => {
+      const cliente = clienteDaConversa(conv);
+      const msgs = banco.listar('mensagens', { conversa_id: conv.id });
+      const ultima = msgs.at(-1);
+      return {
+        id: conv.id, cliente_id: conv.cliente_id, nome: cliente?.nome ?? '', telefone: cliente?.telefone ?? '', etapa: cliente?.etapa,
+        robo_ativo: conv.robo_ativo, aguardando_pedro: conv.aguardando_pedro, pendente: conv.pendente, canal: conv.canal,
+        ultima: ultima ? { texto: ultima.tipo === 'audio' ? '🎤 Áudio' : ultima.texto, autor: ultima.autor, criado: ultima.criado } : null,
+        nao_lidas: msgs.filter((m) => m.direcao === 'entrada' && m.id > conv.ultima_lida).length,
+        atualizado: conv.atualizado,
+      };
+    }).sort((a, b) => b.atualizado - a.atualizado);
+  }
+
+  function obterConversa(id) {
+    const conv = banco.obter('conversas', Number(id));
+    if (!conv) throw new ErroUsuario('Conversa não encontrada.', 404);
+    return {
+      ...conv, cliente: clienteDaConversa(conv),
+      mensagens: banco.listar('mensagens', { conversa_id: conv.id }),
+      consulta: banco.listar('consultas', { conversa_id: conv.id, status: 'pendente' })[0] ?? null,
+    };
+  }
+
+  // ---------- Bikes ----------
+  const listarBikes = () => banco.listar('bikes').reverse();
+  function salvarBike(dados, id = null) {
+    const atual = id ? banco.obter('bikes', Number(id)) : null;
+    if (id && !atual) throw new ErroUsuario('Bike não encontrada.', 404);
+    const v = validarBike({ ...(atual ?? {}), ...dados });
+    if (!v.ok) return { ok: false, erros: v.erros };
+    const bike = atual ? banco.atualizar('bikes', atual.id, v.bike) : banco.inserir('bikes', { ...v.bike, criado: agora() });
+    return { ok: true, bike };
+  }
+  function removerBike(id) { return banco.remover('bikes', { id: Number(id) }) > 0; }
+
+  // ---------- Fila "A consultar" ----------
+  function listarConsultas() {
+    return banco.listar('consultas', { status: 'pendente' }).map((c) => ({ ...c, cliente: banco.obter('clientes', c.cliente_id) }));
+  }
+  async function enviarConsulta(consultaId, dadosBike) {
+    const consulta = banco.obter('consultas', Number(consultaId));
+    if (!consulta || consulta.status !== 'pendente') throw new ErroUsuario('Consulta não encontrada.', 404);
+    const conv = banco.obter('conversas', consulta.conversa_id);
+    const v = validarBike({ ...dadosBike, origem: 'consulta', disponivel: Boolean(dadosBike.disponivel) });
+    if (!v.ok) return { ok: false, erros: v.erros };
+    const bike = banco.inserir('bikes', { ...v.bike, criado: agora() });
+    banco.atualizar('consultas', consulta.id, { status: 'enviada', bike_id: bike.id });
+    await enviar(conv, [
+      { texto: `O Pedro consultou para você:\n\n${textoBike(bike)}`, fotos: bike.fotos.slice(0, 4) },
+      { texto: 'Se quiser fechar, é só responder por aqui.' },
+    ], 'pedro');
+    banco.atualizar('conversas', conv.id, { ofertadas: [...new Set([...conv.ofertadas, bike.id])], aguardando_pedro: false });
+    return { ok: true, bike };
+  }
+  function cancelarConsulta(id) { return banco.atualizar('consultas', Number(id), { status: 'cancelada' }); }
+
+  // ---------- CRM ----------
+  function listarClientes() {
+    return banco.listar('clientes').map((c) => ({
+      ...c,
+      conversa_id: banco.listar('conversas', { cliente_id: c.id })[0]?.id ?? null,
+      dias_parado: Math.floor((agora() - c.atualizado) / 86400000),
+    })).sort((a, b) => b.atualizado - a.atualizado);
+  }
+  function atualizarCliente(id, dados) {
+    const c = banco.obter('clientes', Number(id));
+    if (!c) throw new ErroUsuario('Cliente não encontrado.', 404);
+    const campos = {};
+    if (dados.nome !== undefined) campos.nome = String(dados.nome).trim().slice(0, 80);
+    if (dados.anotacoes !== undefined) campos.anotacoes = String(dados.anotacoes).slice(0, 5000);
+    if (dados.etapa !== undefined) {
+      if (!ETAPAS.includes(dados.etapa)) throw new ErroUsuario('Etapa inválida.');
+      if (dados.etapa !== c.etapa) Object.assign(campos, { etapa: dados.etapa, etapa_em: agora(), atualizado: agora() });
+    }
+    return banco.atualizar('clientes', c.id, campos);
+  }
+  // Apaga o cliente e tudo dele (pedido de exclusão de dados).
+  function removerCliente(id) {
+    const c = banco.obter('clientes', Number(id));
+    if (!c) throw new ErroUsuario('Cliente não encontrado.', 404);
+    banco.transacao(() => {
+      for (const conv of banco.listar('conversas', { cliente_id: c.id })) {
+        banco.remover('mensagens', { conversa_id: conv.id });
+        banco.remover('alertas', { conversa_id: conv.id });
+        banco.remover('conversas', { id: conv.id });
+      }
+      banco.remover('consultas', { cliente_id: c.id });
+      banco.remover('clientes', { id: c.id });
+    });
+    return true;
+  }
+
+  function estado() {
+    return {
+      robo: lerConfig('robo'), robo_ligado_agora: roboLigadoAgora(),
+      alertas: banco.listar('alertas', { lido: false }).length,
+      a_consultar: banco.listar('consultas', { status: 'pendente' }).length,
+      aguardando: banco.listar('conversas', { aguardando_pedro: true }).length,
+      nome_loja: lerConfig('respostas').nome_loja,
+      whatsapp: 'nao_conectado',
+    };
+  }
+
+  return {
+    receberMensagem, processarPendentes, processarConversa, responderComoPedro, registrarRespostaDoCelular,
+    ligarRoboNaConversa, listarConversas, obterConversa, listarBikes, salvarBike, removerBike,
+    listarConsultas, enviarConsulta, cancelarConsulta, listarClientes, atualizarCliente, removerCliente,
+    listarAlertas, marcarAlertaLido, criarAlerta, config, salvarRobo, salvarRespostas, salvarMarcasConsulta, estado,
+  };
+}

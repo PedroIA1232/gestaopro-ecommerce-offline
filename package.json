@@ -1,0 +1,20 @@
+{
+  "name": "chatbot-bikes",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Robô de atendimento de vendas de bikes pelo WhatsApp, com painel e CRM",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "exemplos": "node --disable-warning=ExperimentalWarning scripts/exemplos.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
+    "test:painel": "node --disable-warning=ExperimentalWarning scripts/testar-painel.js",
+    "demo": "node scripts/montar-demo.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12"
+  }
+}
