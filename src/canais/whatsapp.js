@@ -39,15 +39,22 @@ export function lerMensagem(msg) {
   if (m.protocolMessage || m.reactionMessage || m.pollUpdateMessage || m.stickerMessage) return null;
 
   let tipo = 'texto';
+  let midia = null; // foto, áudio, vídeo ou documento: o arquivo é baixado depois
+  const infoMidia = (o, t) => ({ tipo: t, mime: String(o.mimetype ?? '').split(';')[0], nome: String(o.fileName ?? o.title ?? '').slice(0, 120), tamanho: numero(o.fileLength) });
   let texto = m.conversation ?? m.extendedTextMessage?.text ?? null;
   if (texto == null) {
-    if (m.audioMessage) { tipo = 'audio'; texto = ''; }
+    if (m.audioMessage) { tipo = 'audio'; texto = ''; midia = infoMidia(m.audioMessage, 'audio'); }
     else if (m.imageMessage || m.videoMessage) {
+      const ehVideo = !m.imageMessage;
       const legenda = (m.imageMessage ?? m.videoMessage).caption?.trim();
-      if (legenda) texto = `[foto] ${legenda}`;
+      midia = infoMidia(m.imageMessage ?? m.videoMessage, ehVideo ? 'video' : 'imagem');
+      if (legenda) texto = `[${ehVideo ? 'vídeo' : 'foto'}] ${legenda}`;
       else { tipo = 'imagem'; texto = ''; }
     }
-    else if (m.documentMessage) { texto = `[arquivo] ${m.documentMessage.caption ?? m.documentMessage.fileName ?? ''}`.trim(); }
+    else if (m.documentMessage) {
+      midia = infoMidia(m.documentMessage, 'documento');
+      texto = `[arquivo] ${m.documentMessage.caption ?? m.documentMessage.fileName ?? ''}`.trim();
+    }
     else if (m.locationMessage || m.liveLocationMessage) texto = '[localização]';
     else if (m.contactMessage || m.contactsArrayMessage) texto = '[contato]';
     else if (m.buttonsResponseMessage || m.listResponseMessage || m.templateButtonReplyMessage) {
@@ -67,6 +74,7 @@ export function lerMensagem(msg) {
     texto: String(texto).slice(0, 4000),
     ext_id: key.id ?? null,
     deMim: Boolean(key.fromMe),
+    midia,
     quando: numero(msg.messageTimestamp) * 1000,
   };
 }
@@ -88,11 +96,40 @@ export function prepararFoto(foto, { pastaUploads, pastaPublica }) {
   return { url: alvo };
 }
 
+// Junta o histórico que o WhatsApp manda ao conectar em conversas por telefone (só pessoas; sem grupos).
+// Fica com as conversas dos últimos `dias`, no máximo `maxConversas`, e as últimas `maxMensagens` de cada uma.
+export function juntarHistorico({ messages = [], contacts = [], lidPnMappings = [] } = {}, { agora = Date.now(), dias = 30, maxConversas = 150, maxMensagens = 40 } = {}) {
+  const pnDoLid = new Map(lidPnMappings.map((m) => [m.lid, m.pn]));
+  const nomes = new Map();
+  for (const c of contacts) {
+    const nome = String(c.name ?? c.notify ?? c.verifiedName ?? '').trim();
+    if (!nome) continue;
+    for (const id of [c.id, c.lid, c.phoneNumber, c.jid]) if (id) nomes.set(id, nome);
+  }
+  const limite = agora - dias * 86400000;
+  const porTelefone = new Map();
+  for (const msg of messages) {
+    const lida = lerMensagem(msg);
+    if (!lida || (lida.quando && lida.quando < limite)) continue;
+    if (!lida.telefone && lida.lid && pnDoLid.get(lida.lid)) lida.telefone = digitos(usuario(pnDoLid.get(lida.lid)));
+    if (!lida.telefone) continue;
+    const conv = porTelefone.get(lida.telefone) ?? { telefone: lida.telefone, nome: '', mensagens: [] };
+    if (!lida.deMim && lida.nome) conv.nome = lida.nome;
+    conv.nome ||= nomes.get(lida.jid) ?? nomes.get(`${lida.telefone}@s.whatsapp.net`) ?? '';
+    conv.mensagens.push({ deMim: lida.deMim, tipo: lida.tipo, texto: lida.texto, ext_id: lida.ext_id, quando: lida.quando || agora });
+    porTelefone.set(lida.telefone, conv);
+  }
+  return [...porTelefone.values()]
+    .map((c) => ({ ...c, mensagens: c.mensagens.sort((a, b) => a.quando - b.quando).slice(-maxMensagens) }))
+    .sort((a, b) => b.mensagens.at(-1).quando - a.mensagens.at(-1).quando)
+    .slice(0, maxConversas);
+}
+
 const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 export function criarWhatsApp({
-  baileys, pastaSessao, pastaUploads = null, pastaPublica = null, qrParaImagem = async () => null,
-  aoReceber, aoPedroResponder, aoAvisar = () => {}, agora = () => Date.now(), log = console,
+  baileys, pastaSessao, pastaUploads = null, pastaPublica = null, guardarArquivo = null, caminhoArquivo = () => null, qrParaImagem = async () => null,
+  aoReceber, aoPedroResponder, aoHistorico = async () => {}, aoAvisar = () => {}, agora = () => Date.now(), log = console,
   esperaReconexaoMs = 20000, pausaDigitandoMs = 1200,
 }) {
   const { makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, Browsers } = baileys;
@@ -122,8 +159,7 @@ export function criarWhatsApp({
       logger: silencioso,
       browser: Browsers?.appropriate ? Browsers.appropriate('Painel da loja') : ['Painel da loja', 'Chrome', '1.0'],
       markOnlineOnConnect: false, // o celular da loja continua recebendo notificações
-      syncFullHistory: false,
-      shouldSyncHistoryMessage: () => false,
+      syncFullHistory: false, // só as conversas recentes, que o celular manda ao conectar pela primeira vez
       generateHighQualityLinkPreview: false,
     });
     sock = s;
@@ -169,6 +205,14 @@ export function criarWhatsApp({
         conectar().catch((e) => { log.error?.('WhatsApp:', e.message); mudar({ estado: 'desconectado', erro: e.message }); });
       }
     });
+    // Conversas de antes da conexão: chegam uma vez, logo depois de ler o QR Code. Só entram no painel; o robô não responde.
+    s.ev.on('messaging-history.set', async (h) => {
+      if (sock !== s) return;
+      try {
+        const conversas = juntarHistorico(h, { agora: agora() });
+        if (conversas.length) await aoHistorico(conversas);
+      } catch (e) { log.error?.('Erro ao trazer conversas antigas:', e); }
+    });
     s.ev.on('messages.upsert', async ({ messages, type }) => {
       if (sock !== s) return;
       for (const msg of messages ?? []) {
@@ -191,15 +235,29 @@ export function criarWhatsApp({
       return;
     }
     jidDoTelefone.set(lida.telefone, lida.jid);
+    if (lida.deMim && enviadasPorAqui.has(lida.ext_id)) { enviadasPorAqui.delete(lida.ext_id); return; }
+    const anexo = await baixarMidia(msg, lida.midia);
     if (lida.deMim) {
-      if (enviadasPorAqui.has(lida.ext_id)) { enviadasPorAqui.delete(lida.ext_id); return; }
       // O Pedro respondeu pelo celular da loja: o robô se cala nesta conversa.
-      await aoPedroResponder(lida.telefone, lida.tipo === 'audio' ? '(áudio)' : (lida.texto || '(foto)'));
+      await aoPedroResponder(lida.telefone, anexo ? lida.texto : (lida.tipo === 'audio' ? '(áudio)' : (lida.texto || '(foto)')), anexo);
       return;
     }
     // Não marca como lida: a mensagem continua "não lida" no celular da loja até o Pedro abrir.
     ultimaDoCliente.set(lida.jid, { key: msg.key, messageTimestamp: msg.messageTimestamp });
-    await aoReceber({ telefone: lida.telefone, nome: lida.nome, tipo: lida.tipo, texto: lida.texto, ext_id: lida.ext_id, canal: 'whatsapp' });
+    await aoReceber({ telefone: lida.telefone, nome: lida.nome, tipo: lida.tipo, texto: lida.texto, ext_id: lida.ext_id, canal: 'whatsapp', anexo });
+  }
+
+  // Baixa a foto/áudio/vídeo/documento para o painel mostrar. Se falhar, a mensagem entra sem o arquivo.
+  async function baixarMidia(msg, midia) {
+    if (!midia || !guardarArquivo || !baileys.downloadMediaMessage) return null;
+    if (midia.tamanho > 16 * 1024 * 1024) return null;
+    try {
+      const buffer = await baileys.downloadMediaMessage(msg, 'buffer', {}, { logger: silencioso, reuploadRequest: sock?.updateMediaMessage });
+      return await guardarArquivo(buffer, { mime: midia.mime, nome: midia.nome });
+    } catch (e) {
+      log.warn?.('Não deu para baixar o arquivo da mensagem:', e.message);
+      return null;
+    }
   }
 
   async function aguardarConexao() {
@@ -216,7 +274,19 @@ export function criarWhatsApp({
     if (enviadasPorAqui.size > 2000) enviadasPorAqui.delete(enviadasPorAqui.values().next().value);
   }
 
-  async function enviar(telefone, { texto = '', fotos = [], autor = 'robo' } = {}) {
+  // Arquivo anexado pelo Pedro no painel, no formato que o WhatsApp espera.
+  function conteudoDoAnexo(anexo, legenda) {
+    const local = caminhoArquivo(anexo.url);
+    if (!local) throw new Error('Arquivo não encontrado no computador.');
+    const arquivo = { url: local };
+    const comLegenda = legenda ? { caption: legenda } : {};
+    if (anexo.tipo === 'imagem' && anexo.mime !== 'image/gif') return { image: arquivo, ...comLegenda };
+    if (anexo.tipo === 'video') return { video: arquivo, ...comLegenda };
+    if (anexo.tipo === 'audio') return anexo.voz ? { audio: arquivo, mimetype: 'audio/ogg; codecs=opus', ptt: true } : { audio: arquivo, mimetype: anexo.mime };
+    return { document: arquivo, mimetype: anexo.mime, fileName: anexo.nome || 'arquivo', ...comLegenda };
+  }
+
+  async function enviar(telefone, { texto = '', fotos = [], anexo = null, autor = 'robo' } = {}) {
     await aguardarConexao();
     const tel = digitos(telefone);
     const jid = jidDoTelefone.get(tel) ?? `${tel}@s.whatsapp.net`;
@@ -226,7 +296,12 @@ export function criarWhatsApp({
       const imagem = prepararFoto(foto, { pastaUploads, pastaPublica });
       if (imagem) await mandar(jid, { image: imagem }, baileys);
     }
-    if (String(texto).trim()) await mandar(jid, { text: String(texto) }, baileys);
+    if (anexo) {
+      // Legenda vai junto da foto/vídeo/documento; com áudio o texto vai em mensagem separada.
+      const vaiNaLegenda = anexo.tipo !== 'audio' && String(texto).trim();
+      await mandar(jid, conteudoDoAnexo(anexo, vaiNaLegenda ? String(texto) : ''), baileys);
+      if (!vaiNaLegenda && String(texto).trim()) await mandar(jid, { text: String(texto) }, baileys);
+    } else if (String(texto).trim()) await mandar(jid, { text: String(texto) }, baileys);
     try { await sock.sendPresenceUpdate?.('paused', jid); } catch { /* segue */ }
     // Resposta do robô: deixa a conversa marcada como "não lida" no celular, para o Pedro ver depois.
     const ultima = ultimaDoCliente.get(jid);

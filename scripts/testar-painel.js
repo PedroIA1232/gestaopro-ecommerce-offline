@@ -23,10 +23,11 @@ const { servidor, loja, whatsapp, porta } = await iniciarServidor({
 carregarExemplos(loja);
 const base = `http://127.0.0.1:${servidor.address().port || porta}`;
 
-const navegador = await chromium.launch();
+// Microfone de mentira: o teste grava um áudio de verdade pelo navegador.
+const navegador = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
 let falhas = 0;
 const passo = async (nome, fn) => {
-  try { await fn(); console.log(`ok  - ${nome}`); } catch (e) { falhas += 1; console.log(`FALHOU - ${nome}\n      ${e.message.split('\n')[0]}`); }
+  try { await fn(); console.log(`ok  - ${nome}`); } catch (e) { falhas += 1; console.log(`FALHOU - ${nome}\n      ${e.message.split('\n').slice(0, 12).join('\n      ')}`); }
 };
 
 async function semRolagemLateral(pagina, largura) {
@@ -157,6 +158,62 @@ async function rodar(largura, altura, rotulo) {
     await p.fill('#resposta-pedro', '');
     await semRolagemLateral(p, largura);
     await foto('mandar-bike');
+  });
+
+  await passo(`[${rotulo}] anexa documento e foto, grava áudio e o áudio toca no painel`, async () => {
+    await p.setInputFiles('#arquivo-anexo', { name: 'orcamento.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 teste') });
+    await p.waitForSelector('#anexo-pendente:has-text("orcamento.pdf"):has-text("KB")');
+    await p.fill('#resposta-pedro', 'segue o orçamento');
+    await p.click('#form-responder button[type=submit]');
+    await p.waitForSelector('#mensagens .bolha.pedro .arquivo:has-text("orcamento.pdf")');
+    await p.waitForSelector('#mensagens .bolha.pedro:has-text("segue o orçamento")');
+    assert.ok(await p.isHidden('#anexo-pendente'));
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    await p.setInputFiles('#arquivo-anexo', { name: 'quadro.png', mimeType: 'image/png', buffer: png });
+    await p.waitForSelector('#anexo-pendente img');
+    await p.click('#form-responder button[type=submit]');
+    await p.waitForSelector('#mensagens .bolha.pedro img[alt*="quadro.png"]');
+    // Grava 2 segundos com o microfone de mentira e envia.
+    await p.click('#gravar');
+    await p.waitForSelector('#gravando:not([hidden])');
+    await p.waitForTimeout(2000);
+    await p.click('#parar-gravacao');
+    await p.waitForSelector('#mensagens .bolha.pedro audio', { timeout: 15000 });
+    const conv = loja.listarConversas().find((c) => c.nome === ana);
+    const audio = loja.obterConversa(conv.id).mensagens.at(-1).anexo;
+    assert.deepEqual([audio.tipo, audio.mime, audio.voz], ['audio', 'audio/ogg', true]);
+    const resp = await p.evaluate(async (url) => { const r = await fetch(url); return [r.status, r.headers.get('content-type')]; }, audio.url);
+    assert.deepEqual(resp, [200, 'audio/ogg']);
+    const duracao = await p.evaluate(() => new Promise((ok) => {
+      const a = [...document.querySelectorAll('#mensagens .bolha.pedro audio')].at(-1);
+      if (a.readyState >= 1) ok(a.duration); else { a.addEventListener('loadedmetadata', () => ok(a.duration)); a.load(); }
+    }));
+    assert.ok(duracao > 0.5, `áudio sem duração (${duracao})`);
+    await semRolagemLateral(p, largura);
+    await foto('anexos');
+  });
+
+  await passo(`[${rotulo}] Nova conversa: Pedro chama um número que ainda não escreveu`, async () => {
+    const [estadoReal, enviarReal] = [whatsapp.estado, whatsapp.enviar];
+    const saiu = [];
+    whatsapp.estado = () => ({ estado: 'conectado', qr: null, numero: '5511900001111' });
+    whatsapp.enviar = async (tel, m) => { saiu.push([tel, m.texto, m.autor]); };
+    try {
+      if (rotulo === 'celular') await p.click('#voltar-lista');
+      await p.click('#nova-conversa');
+      await p.fill('#form-nova [name=telefone]', `(11) 9${largura}-0008`);
+      await p.fill('#form-nova [name=nome]', `Carla ${rotulo}`);
+      await p.fill('#form-nova [name=texto]', 'Oi Carla, chegou a bike que você pediu!');
+      await foto('nova-conversa');
+      await p.click('#form-nova button[type=submit]');
+      await p.waitForSelector(`#conversa-aberta .quem:has-text("Carla ${rotulo}")`);
+      await p.waitForSelector('#mensagens .bolha.pedro:has-text("chegou a bike")');
+      assert.deepEqual(saiu, [[`55119${largura}0008`, 'Oi Carla, chegou a bike que você pediu!', 'pedro']]);
+      assert.equal(await p.isChecked('#robo-conversa'), false);
+    } finally {
+      whatsapp.estado = estadoReal;
+      whatsapp.enviar = enviarReal;
+    }
   });
 
   await passo(`[${rotulo}] marca sob consulta vai para a fila e o Pedro envia`, async () => {
@@ -402,6 +459,8 @@ async function rodar(largura, altura, rotulo) {
     await p.waitForFunction(() => document.querySelectorAll('#resultados .coluna-barra').length === 7);
     await semRolagemLateral(p, largura);
     await foto('resultados');
+    await p.click('.abas [data-aba=respostas]');
+    await p.click('#sub-respostas [data-sub-aba=dados]');
     const [planilha] = await Promise.all([p.waitForEvent('download'), p.click('#baixar-planilha-2')]);
     const csv = fs.readFileSync(await planilha.path(), 'utf8');
     assert.match(csv, /"Nome";"Telefone";"Etapa"/);
@@ -431,15 +490,38 @@ async function rodar(largura, altura, rotulo) {
       await p.waitForSelector('#ok-teste:has-text("1 número")');
       assert.deepEqual(loja.config().whatsapp.so_numeros, ['5511988887777']);
       await foto('whatsapp-conectado');
-      await p.click('#painel-whats [data-fechar]');
+      await p.click('.abas [data-aba=conversas]');
       await p.waitForSelector('#botao-whats.conectado');
       await p.waitForSelector('.aviso.teste:has-text("Modo teste")');
       await foto('whatsapp-topo');
       loja.salvarModoTeste([]);
     } finally {
       whatsapp.estado = estadoReal;
-      if (await p.locator('#modal[open]').count()) await p.click('#modal [data-fechar]');
     }
+  });
+
+  await passo(`[${rotulo}] Horário do robô por dia: domingo de folga, segunda a sexta igual`, async () => {
+    await p.click('.abas [data-aba=respostas]');
+    await p.click('#sub-respostas [data-sub-aba=horario]');
+    await p.fill('#form-horario [name=inicio-seg]', '08:00');
+    await p.fill('#form-horario [name=fim-seg]', '18:00');
+    await p.click('#copiar-segunda');
+    await p.uncheck('#form-horario [name=ligado-dom]');
+    await p.waitForSelector('.linha-dia.folga[data-dia=dom]');
+    await p.fill('#form-horario [name=inicio-sab]', '08:00');
+    await p.fill('#form-horario [name=fim-sab]', '12:00');
+    await p.check('#form-horario [name=ativar]');
+    await p.click('#form-horario button[type=submit]');
+    await p.waitForSelector('#ok-horario:has-text("salvos")');
+    const robo = loja.config().robo;
+    assert.equal(robo.modo, 'horario');
+    assert.deepEqual(robo.dias.qui, { ligado: true, inicio: '08:00', fim: '18:00' });
+    assert.deepEqual(robo.dias.sab, { ligado: true, inicio: '08:00', fim: '12:00' });
+    assert.equal(robo.dias.dom.ligado, false);
+    await p.waitForSelector('#robo-horario:not([hidden]) #resumo-horario:has-text("Hoje")');
+    await semRolagemLateral(p, largura);
+    await foto('horario');
+    loja.salvarRobo({ modo: 'ligado' });
   });
 
   await passo(`[${rotulo}] liga e desliga do robô no topo, por horário`, async () => {

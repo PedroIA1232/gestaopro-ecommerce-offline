@@ -3,7 +3,7 @@ import { ErroUsuario } from './loja.js';
 
 const DIA = 86400000;
 
-export function criarApi({ loja, whatsapp = null, conferirSenha, salvarFoto, agora = () => Date.now(), validadeSessao = 30 * DIA }) {
+export function criarApi({ loja, whatsapp = null, conferirSenha, salvarFoto, guardarArquivo = null, agora = () => Date.now(), validadeSessao = 30 * DIA }) {
   const sessoes = new Map();
   const tentativas = { erros: 0, bloqueadoAte: 0 };
 
@@ -43,8 +43,17 @@ export function criarApi({ loja, whatsapp = null, conferirSenha, salvarFoto, ago
     ['POST', /^\/api\/alertas\/(\d+)\/lido$/, ({ p }) => loja.marcarAlertaLido(p[1])],
 
     ['GET', /^\/api\/conversas$/, () => loja.listarConversas()],
+    // Arquivo anexado na conversa (foto, documento, áudio gravado). Volta o anexo para mandar junto da mensagem.
+    ['POST', /^\/api\/arquivos$/, async ({ corpo }) => {
+      exigir(guardarArquivo, 'Anexar arquivo não funciona nesta versão de demonstração.');
+      exigir(typeof corpo?.dados === 'string' && corpo.dados.length > 0, 'Arquivo vazio.');
+      try {
+        return await guardarArquivo({ dados: corpo.dados, mime: String(corpo.mime ?? ''), nome: String(corpo.nome ?? ''), voz: Boolean(corpo.voz) });
+      } catch (e) { throw new ErroUsuario(e.message); }
+    }],
+    ['POST', /^\/api\/conversas\/nova$/, ({ corpo }) => loja.iniciarConversa(corpo ?? {})],
     ['GET', /^\/api\/conversas\/(\d+)$/, ({ p }) => loja.obterConversa(p[1])],
-    ['POST', /^\/api\/conversas\/(\d+)\/responder$/, ({ p, corpo }) => loja.responderComoPedro(p[1], corpo?.texto, Array.isArray(corpo?.fotos) ? corpo.fotos : [])],
+    ['POST', /^\/api\/conversas\/(\d+)\/responder$/, ({ p, corpo }) => loja.responderComoPedro(p[1], corpo?.texto, Array.isArray(corpo?.fotos) ? corpo.fotos : [], corpo?.anexo ?? null)],
     ['POST', /^\/api\/conversas\/(\d+)\/robo$/, ({ p, corpo }) => loja.ligarRoboNaConversa(p[1], Boolean(corpo?.ativo))],
 
     // WhatsApp (só existe no servidor de verdade; na demonstração fica indisponível).

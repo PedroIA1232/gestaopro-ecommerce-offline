@@ -16,7 +16,7 @@ export const ESQUEMA = {
   },
   mensagens: {
     conversa_id: 'int', ext_id: 'text', direcao: 'text', autor: 'text', tipo: 'text', texto: 'text',
-    fotos: 'json', lote: 'text', criado: 'int',
+    fotos: 'json', anexo: 'json', lote: 'text', criado: 'int',
   },
   consultas: {
     conversa_id: 'int', cliente_id: 'int', pedido: 'text', perfil: 'json', status: 'text', bike_id: 'int', criado: 'int',

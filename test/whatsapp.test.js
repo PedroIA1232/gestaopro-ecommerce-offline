@@ -124,7 +124,7 @@ test('cliente manda mensagem: vai para a loja e NÃO fica marcada como lida no c
   const { w, abrir, chegou, recebidas, sock } = await montarWhats();
   abrir();
   await chegou(msgDe('5511988887777@s.whatsapp.net', { conversation: 'oi' }, { id: 'M1' }));
-  assert.deepEqual(recebidas, [{ telefone: '5511988887777', nome: 'Ana', tipo: 'texto', texto: 'oi', ext_id: 'M1', canal: 'whatsapp' }]);
+  assert.deepEqual(recebidas, [{ telefone: '5511988887777', nome: 'Ana', tipo: 'texto', texto: 'oi', ext_id: 'M1', canal: 'whatsapp', anexo: null }]);
   assert.equal(sock().lidas.length, 0);
   // Depois que o robô responde, a conversa volta a aparecer como "não lida" para o Pedro.
   await w.enviar('5511988887777', { texto: 'Olá!', autor: 'robo' });

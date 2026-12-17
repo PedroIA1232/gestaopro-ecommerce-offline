@@ -8,7 +8,7 @@ if errorlevel 1 (
   pause
   exit /b
 )
-if not exist node_modules (
+if not exist node_modules\ffmpeg-static (
   echo Preparando o painel. Isso acontece so na primeira vez e leva alguns minutos...
   call npm install --omit=dev
 )

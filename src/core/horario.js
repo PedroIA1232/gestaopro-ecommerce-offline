@@ -29,10 +29,43 @@ export function dentroDoHorario(inicio, fim, minutos) {
   return minutos >= a || minutos < b;
 }
 
+// Dias da semana, na ordem em que aparecem para o Pedro.
+export const DIAS = ['seg', 'ter', 'qua', 'qui', 'sex', 'sab', 'dom'];
+const DIA_DO_INGLES = { Mon: 'seg', Tue: 'ter', Wed: 'qua', Thu: 'qui', Fri: 'sex', Sat: 'sab', Sun: 'dom' };
+const formatadorDia = new Intl.DateTimeFormat('en-US', { timeZone: FUSO, weekday: 'short' });
+export const diaEmSaoPaulo = (ms) => DIA_DO_INGLES[formatadorDia.format(new Date(ms))];
+
+// Horário de um dia. Sem horário por dia salvo, todos os dias usam o mesmo "das ... às ...".
+export function horarioDoDia(robo, dia) {
+  const d = robo?.dias?.[dia];
+  if (d) return { ligado: Boolean(d.ligado), inicio: d.inicio, fim: d.fim };
+  return { ligado: true, inicio: robo?.inicio, fim: robo?.fim };
+}
+
+// Por horário: cada dia tem o seu. Horário que passa da meia-noite (ex.: segunda das 18:00 às 08:00)
+// vale até as 08:00 de terça. Início igual ao fim = o dia todo.
+export function dentroDoHorarioDaSemana(robo, ms) {
+  const min = minutosEmSaoPaulo(ms);
+  const hoje = horarioDoDia(robo, diaEmSaoPaulo(ms));
+  if (hoje.ligado) {
+    const a = lerHora(hoje.inicio); const b = lerHora(hoje.fim);
+    if (a !== null && b !== null) {
+      if (a === b) return true;
+      if (a < b ? min >= a && min < b : min >= a) return true;
+    }
+  }
+  const ontem = horarioDoDia(robo, diaEmSaoPaulo(ms - 86400000));
+  if (ontem.ligado) {
+    const a = lerHora(ontem.inicio); const b = lerHora(ontem.fim);
+    if (a !== null && b !== null && a > b && min < b) return true;
+  }
+  return false;
+}
+
 export function roboLigado(robo, ms) {
   if (!robo || robo.modo === 'desligado') return false;
   if (robo.modo === 'ligado') return true;
-  if (robo.modo === 'horario') return dentroDoHorario(robo.inicio, robo.fim, minutosEmSaoPaulo(ms));
+  if (robo.modo === 'horario') return dentroDoHorarioDaSemana(robo, ms);
   return false;
 }
 

@@ -51,14 +51,21 @@ Código em `src/core/personalizado.js` (aplicado depois da leitura, vale com ou 
 ## Conversas
 - "Mandar bike": escolhe uma bike do cadastro e manda ficha, preço e fotos como Pedro (o robô se cala na conversa).
 - "Texto pronto": usa as respostas rápidas e informações da loja para responder sem digitar.
+- "+ Nova conversa": chama um número direto pelo painel (máx. 20 conversas novas por dia, para não bloquear o chip). O robô fica calado nela.
+- Clipe: manda foto, vídeo, PDF ou outro arquivo (até 16 MB). Microfone: grava áudio que chega como áudio de voz (convertido com `ffmpeg-static`). Áudios, fotos e arquivos recebidos aparecem e tocam no painel.
+- O microfone só funciona no navegador do próprio computador (`localhost`); pelo celular no Wi-Fi o navegador bloqueia.
 
 ## Resultados
 Aba com 7, 30 ou 90 dias: conversas novas, quantas o robô resolveu sozinho, vezes que chamou o Pedro, vendas, mensagens por dia, bikes mais oferecidas e o que o robô precisa aprender. Conversas do simulador não entram.
-"Baixar cópia" salva tudo num arquivo (guarde num pendrive ou no Google Drive). Restaurar a cópia ainda não existe.
+"Baixar cópia" salva tudo num arquivo (guarde num pendrive ou no Google Drive). Restaurar a cópia ainda não existe. Os botões de baixar ficam em Configurar → Cópia e planilha.
+
+## Horário do robô
+Configurar → Horário do robô: cada dia da semana com liga/desliga e horário (ex.: segunda das 8h às 18h, domingo folga). Vale quando o robô está em **Por horário**. Horário que passa da meia-noite vale até a manhã seguinte.
 
 ## WhatsApp (QR Code, chip separado)
 - Código em `src/canais/whatsapp.js` (biblioteca Baileys), isolado: para trocar pela API oficial, basta outro arquivo com `iniciar`, `enviar`, `estado` e `desconectar`.
-- Botão **WhatsApp** no topo do painel: QR Code, número conectado, desconectar e **modo teste** (o robô só responde os números da lista).
+- Botão **WhatsApp** no menu lateral (Configurar → WhatsApp): QR Code, número conectado, desconectar e **modo teste** (o robô só responde os números da lista).
+- Na primeira leitura do QR Code, as conversas dos últimos 30 dias aparecem no painel (só para ver; o robô não responde mensagem antiga). Conversas em que o Pedro já falou ficam com o robô calado.
 - Ignora grupos, status, listas e mensagens de antes de conectar. Mensagem que o Pedro digita no celular da loja cala o robô naquela conversa.
 - Falha no envio ou queda da conexão vira aviso vermelho no painel. Conversas do simulador nunca vão para o WhatsApp.
 - Sessão em `data/whatsapp-sessao` e cópia diária em `data/copias` (14 dias), ambas fora do git. `WHATSAPP=nao` no `.env` desliga.

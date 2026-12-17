@@ -21,11 +21,15 @@ O navegador abre sozinho no painel. **Não feche a janela preta**: fechar deslig
 ## 3. Conectar o WhatsApp (chip separado)
 > Use só o chip separado da loja, nunca o seu número principal. Essa conexão não é oficial do WhatsApp e o número pode ser bloqueado.
 
-1. No painel, clique em **WhatsApp** no topo e depois em **Mostrar QR Code**.
+1. No painel, clique em **WhatsApp** no menu da esquerda (ou Configurar → WhatsApp) e depois em **Mostrar QR Code**.
 2. No celular do chip da loja: WhatsApp → **Configurações** (ou os três pontinhos) → **Dispositivos conectados** → **Conectar dispositivo**.
 3. Aponte a câmera para o código. O botão do topo fica verde: **WhatsApp ligado**.
 
 Da próxima vez que ligar o painel, ele entra sozinho, sem QR Code.
+
+As conversas dos últimos 30 dias aparecem no painel **só na primeira leitura do QR Code**. Se você já tinha conectado antes e quer trazê-las, clique em **Desconectar** e leia o QR Code de novo.
+
+> Atualizou o painel? Abra o **Iniciar loja** de novo: na primeira vez ele baixa o conversor de áudio (gratuito, uns 80 MB) que faz o áudio gravado chegar como áudio de voz.
 
 ## 4. Começar com calma: modo teste
 Na mesma janela do WhatsApp, em **Modo teste**, coloque o seu número e de 1 ou 2 amigos.
@@ -38,6 +42,7 @@ Quando gostar do resultado, apague os números e salve: o robô passa a atender 
 - Se você responder um cliente pelo celular da loja ou pelo painel, o robô se cala naquela conversa.
 - Se cair a internet, ele tenta de novo sozinho. Se o WhatsApp for desconectado pelo celular, aparece um aviso vermelho no painel para ler o QR Code de novo.
 - As conversas do **Simulador** nunca vão para o WhatsApp.
+- Gravar áudio pelo painel só funciona no navegador do próprio computador da loja, não pelo celular no Wi-Fi.
 - Fotos de bike: vão as que você cadastrou (JPG ou PNG). Os desenhos das bikes de exemplo não são enviados.
 
 ## Cópia de segurança

@@ -12,6 +12,7 @@ import { interpretarPorRegras } from './core/interpretar.js';
 import { criarLeitorIA } from './ia/leitor.js';
 import { criarWhatsApp } from './canais/whatsapp.js';
 import { fazerCopiaDoDia } from './app/copias.js';
+import { criarArquivos, TIPO_DA_EXTENSAO } from './app/arquivos.js';
 import os from 'node:os';
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -40,6 +41,7 @@ export async function iniciarServidor(env = lerEnv()) {
   const pastaDados = path.resolve(RAIZ, env.PASTA_DADOS || 'data');
   const pastaFotos = path.join(pastaDados, 'uploads');
   fs.mkdirSync(pastaFotos, { recursive: true });
+  const arquivos = criarArquivos({ pasta: pastaFotos });
 
   const banco = criarBancoSqlite(path.join(pastaDados, 'loja.db'));
   // IA só liga com IA_LIGADA=sim no .env (é paga: o Pedro aprova o custo antes).
@@ -60,9 +62,12 @@ export async function iniciarServidor(env = lerEnv()) {
       pastaSessao: path.join(pastaDados, 'whatsapp-sessao'),
       pastaUploads: pastaFotos,
       pastaPublica: path.join(RAIZ, 'public'),
+      guardarArquivo: (buffer, info) => arquivos.guardar(buffer, info),
+      caminhoArquivo: (url) => arquivos.caminho(url),
       qrParaImagem: (qr) => QRCode.toDataURL(qr, { margin: 1, width: 320 }),
       aoReceber: async (m) => { loja.receberMensagem(m); },
-      aoPedroResponder: async (telefone, texto) => { loja.registrarRespostaDoCelular(telefone, texto); },
+      aoPedroResponder: async (telefone, texto, anexo) => { loja.registrarRespostaDoCelular(telefone, texto, anexo); },
+      aoHistorico: async (conversas) => { loja.importarHistorico(conversas); },
       aoAvisar: (tipo, texto) => loja.criarAlerta('falha_envio', texto),
     });
   }
@@ -95,22 +100,39 @@ export async function iniciarServidor(env = lerEnv()) {
       await fs.promises.writeFile(path.join(pastaFotos, nome), Buffer.from(b64, 'base64'));
       return `/uploads/${nome}`;
     },
+    guardarArquivo: ({ dados, mime, nome, voz }) => arquivos.guardar(Buffer.from(dados.replace(/^data:[^,]*,/, ''), 'base64'), { mime, nome, voz }),
   });
 
   const cabecalhos = {
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
-    'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+    'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'",
   };
 
-  function servirArquivo(res, base, relativo) {
+  function servirArquivo(res, base, relativo, req = null) {
     const alvo = path.resolve(base, `.${relativo}`);
     if (!alvo.startsWith(base + path.sep)) { res.writeHead(404, cabecalhos).end(); return; }
-    fs.readFile(alvo, (err, dados) => {
-      if (err) { res.writeHead(404, cabecalhos).end('Não encontrado'); return; }
-      res.writeHead(200, { ...cabecalhos, 'Content-Type': TIPOS[path.extname(alvo).toLowerCase()] ?? 'application/octet-stream', 'Cache-Control': 'no-cache' });
-      res.end(dados);
+    const ext = path.extname(alvo).toLowerCase();
+    // Arquivos das conversas: só tipos seguros; documento sai como download e nada roda no navegador.
+    const ehAnexo = alvo.startsWith(arquivos.pasta + path.sep);
+    const tipo = ehAnexo ? (TIPO_DA_EXTENSAO[ext] ?? 'application/octet-stream') : (TIPOS[ext] ?? 'application/octet-stream');
+    const extra = ehAnexo ? { 'Content-Security-Policy': "default-src 'none'; sandbox", ...(/^(image|audio|video)\//.test(tipo) ? {} : { 'Content-Disposition': 'attachment' }) } : {};
+    fs.stat(alvo, (err, info) => {
+      if (err || !info.isFile()) { res.writeHead(404, cabecalhos).end('Não encontrado'); return; }
+      const h = { ...cabecalhos, ...extra, 'Content-Type': tipo, 'Cache-Control': 'no-cache', 'Accept-Ranges': 'bytes' };
+      // Pedaços do arquivo: o navegador usa para pular partes do áudio e do vídeo.
+      const faixa = /^bytes=(\d*)-(\d*)$/.exec(req?.headers.range ?? '');
+      if (faixa && (faixa[1] || faixa[2])) {
+        let inicio = faixa[1] ? Number(faixa[1]) : Math.max(0, info.size - Number(faixa[2]));
+        let fim = faixa[1] && faixa[2] ? Math.min(Number(faixa[2]), info.size - 1) : info.size - 1;
+        if (inicio > fim || inicio >= info.size) { res.writeHead(416, { ...h, 'Content-Range': `bytes */${info.size}` }).end(); return; }
+        res.writeHead(206, { ...h, 'Content-Range': `bytes ${inicio}-${fim}/${info.size}`, 'Content-Length': fim - inicio + 1 });
+        fs.createReadStream(alvo, { start: inicio, end: fim }).pipe(res);
+        return;
+      }
+      res.writeHead(200, { ...h, 'Content-Length': info.size });
+      fs.createReadStream(alvo).pipe(res);
     });
   }
 
@@ -126,7 +148,7 @@ export async function iniciarServidor(env = lerEnv()) {
       let tamanho = 0; const partes = [];
       for await (const p of req) {
         tamanho += p.length;
-        if (tamanho > 10_000_000) { res.writeHead(413, cabecalhos).end(); return; }
+        if (tamanho > 24_000_000) { res.writeHead(413, cabecalhos).end(); return; }
         partes.push(p);
       }
       let corpo = null;
@@ -141,7 +163,7 @@ export async function iniciarServidor(env = lerEnv()) {
       res.writeHead(r.status, h).end(JSON.stringify(r.json));
       return;
     }
-    if (url.pathname.startsWith('/uploads/')) { servirArquivo(res, pastaFotos, url.pathname.slice('/uploads'.length)); return; }
+    if (url.pathname.startsWith('/uploads/')) { servirArquivo(res, pastaFotos, url.pathname.slice('/uploads'.length), req); return; }
     servirArquivo(res, path.join(RAIZ, 'public'), url.pathname === '/' ? '/index.html' : url.pathname);
   });
 

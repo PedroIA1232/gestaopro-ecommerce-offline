@@ -107,8 +107,7 @@ function entrar() {
 function desenharRobo(robo, ligadoAgora) {
   $$('#controle-robo [data-modo]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.modo === robo.modo)));
   $('#robo-horario').hidden = robo.modo !== 'horario';
-  if (document.activeElement !== $('#robo-inicio')) $('#robo-inicio').value = robo.inicio || '18:00';
-  if (document.activeElement !== $('#robo-fim')) $('#robo-fim').value = robo.fim || '08:00';
+  $('#resumo-horario').textContent = resumoHorarioHoje(robo);
   const st = $('#robo-status');
   st.textContent = ligadoAgora ? 'respondendo agora' : 'parado agora';
   st.classList.toggle('parado', !ligadoAgora);
@@ -116,16 +115,71 @@ function desenharRobo(robo, ligadoAgora) {
 }
 $$('#controle-robo [data-modo]').forEach((b) => b.addEventListener('click', async () => {
   try {
-    await api('POST', '/api/robo', { modo: b.dataset.modo, inicio: $('#robo-inicio').value, fim: $('#robo-fim').value });
+    await api('POST', '/api/robo', { modo: b.dataset.modo });
     await atualizarEstado();
   } catch (e) { avisar(e.message); }
 }));
-['#robo-inicio', '#robo-fim'].forEach((s) => $(s).addEventListener('change', async () => {
+$('#ver-horarios').addEventListener('click', () => { tela.subResposta = 'horario'; trocarAba('respostas'); });
+
+// ---------- Horário do robô por dia da semana ----------
+const DIAS_SEMANA = [['seg', 'Segunda'], ['ter', 'Terça'], ['qua', 'Quarta'], ['qui', 'Quinta'], ['sex', 'Sexta'], ['sab', 'Sábado'], ['dom', 'Domingo']];
+const DIA_JS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sab'];
+const horarioDe = (robo, d) => robo?.dias?.[d] ?? { ligado: true, inicio: robo?.inicio ?? '08:00', fim: robo?.fim ?? '18:00' };
+function textoHorario(h) {
+  if (!h.ligado) return 'desligado';
+  if (h.inicio === h.fim) return 'o dia todo';
+  return `das ${h.inicio} às ${h.fim}${h.fim < h.inicio ? ' do dia seguinte' : ''}`;
+}
+function resumoHorarioHoje(robo) {
+  const hoje = DIA_JS[new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' })).getDay()];
+  return `Hoje: ${textoHorario(horarioDe(robo, hoje))}`;
+}
+function desenharHorario() {
+  const robo = tela.estado?.robo ?? {};
+  const form = $('#form-horario');
+  form.innerHTML = `<h3 class="titulo-sub">Horário do robô</h3>
+    <p class="suave">Quando o robô está em <b>Por horário</b>, ele responde só nestes horários. Fora deles as mensagens ficam para você. Horário que passa da meia-noite (ex.: das 18:00 às 08:00) vale até a manhã seguinte. Início igual ao fim = o dia todo.</p>
+    <div class="tabela-dias" role="group" aria-label="Horário por dia">
+      ${DIAS_SEMANA.map(([d, nome]) => {
+        const h = horarioDe(robo, d);
+        return `<div class="linha-dia ${h.ligado ? '' : 'folga'}" data-dia="${d}">
+          <label class="interruptor"><input type="checkbox" name="ligado-${d}" ${h.ligado ? 'checked' : ''} aria-label="Robô responde na ${nome.toLowerCase()}"> <b>${nome}</b></label>
+          <label class="hora-dia">das <input type="time" name="inicio-${d}" value="${esc(h.inicio)}" required></label>
+          <label class="hora-dia">às <input type="time" name="fim-${d}" value="${esc(h.fim)}" required></label>
+          <span class="desligado-dia suave">robô não responde</span>
+        </div>`;
+      }).join('')}
+    </div>
+    <div class="acoes">
+      <button type="button" class="botao" id="copiar-segunda">Usar o horário de segunda de segunda a sexta</button>
+    </div>
+    <label class="checkbox"><input type="checkbox" name="ativar" ${robo.modo === 'horario' ? 'checked' : ''}> Deixar o robô em <b>Por horário</b> ao salvar</label>
+    ${rodapeSalvar('ok-horario', 'Salvar horários')}`;
+}
+$('#form-horario').addEventListener('change', (e) => {
+  const linha = e.target.closest('.linha-dia');
+  if (linha && e.target.type === 'checkbox') linha.classList.toggle('folga', !e.target.checked);
+});
+$('#form-horario').addEventListener('click', (e) => {
+  if (!e.target.closest('#copiar-segunda')) return;
+  const f = $('#form-horario');
+  for (const d of ['ter', 'qua', 'qui', 'sex']) {
+    f[`inicio-${d}`].value = f['inicio-seg'].value;
+    f[`fim-${d}`].value = f['fim-seg'].value;
+    f[`ligado-${d}`].checked = f['ligado-seg'].checked;
+    f[`ligado-${d}`].closest('.linha-dia').classList.toggle('folga', !f['ligado-seg'].checked);
+  }
+});
+$('#form-horario').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const dias = Object.fromEntries(DIAS_SEMANA.map(([d]) => [d, { ligado: f[`ligado-${d}`].checked, inicio: f[`inicio-${d}`].value, fim: f[`fim-${d}`].value }]));
   try {
-    await api('POST', '/api/robo', { modo: 'horario', inicio: $('#robo-inicio').value, fim: $('#robo-fim').value });
+    await api('POST', '/api/robo', { dias, ...(f.ativar.checked ? { modo: 'horario' } : {}) });
     await atualizarEstado();
-  } catch (e) { avisar(e.message); }
-}));
+    mostrarOk('ok-horario', 'Horários salvos');
+  } catch (err) { avisar(err.message); }
+});
 
 async function atualizarEstado() {
   const [estado, alertas] = await Promise.all([api('GET', '/api/estado'), api('GET', '/api/alertas')]);
@@ -142,10 +196,7 @@ async function atualizarEstado() {
   const whats = estado.whatsapp?.estado ?? 'nao_conectado';
   desenharWhatsTopo(whats);
   const avisos = [];
-  const leitura = estado.leitor === 'ia' ? 'Robô lendo com IA.' : 'Robô lendo por palavras-chave (IA desligada).';
-  if (whats !== 'conectado') {
-    avisos.push(`<div class="aviso info"><span class="texto">${leitura} ${whats === 'reconectando' ? 'WhatsApp reconectando...' : 'WhatsApp não conectado.'} Para testar sem WhatsApp, use o <b>Simulador</b> na aba Conversas.</span><button type="button" class="botao pequeno" data-abrir-whats>WhatsApp</button></div>`);
-  } else if (estado.modo_teste) {
+  if (whats === 'conectado' && estado.modo_teste) {
     avisos.push(`<div class="aviso teste"><span class="texto"><b>Modo teste:</b> o robô só responde ${estado.modo_teste === 1 ? '1 número' : `${estado.modo_teste} números`}. As outras conversas ficam para você.</span><button type="button" class="botao pequeno" data-abrir-whats>Mudar</button></div>`);
   }
   for (const a of alertas.slice(0, 4)) {
@@ -177,15 +228,16 @@ function desenharWhatsTopo(est) {
 }
 $('#botao-whats').addEventListener('click', () => abrirWhatsApp());
 
-async function abrirWhatsApp() {
-  abrirModal(`<div class="formulario painel-whats" id="painel-whats">
-    <div class="modal-topo"><h2 class="titulo-secao">WhatsApp da loja</h2><button type="button" class="botao fantasma" data-fechar>Fechar</button></div>
-    <div id="whats-corpo"><p class="suave">Carregando...</p></div>
-  </div>`);
-  await desenharPainelWhats();
-  clearInterval(abrirWhatsApp.t);
-  abrirWhatsApp.t = setInterval(async () => {
-    if (!$('#painel-whats')) { clearInterval(abrirWhatsApp.t); return; }
+// O WhatsApp fica em Configurar > WhatsApp. Enquanto essa parte está aberta, a tela se atualiza sozinha (QR Code muda).
+function abrirWhatsApp() {
+  tela.subResposta = 'whatsapp';
+  trocarAba('respostas');
+}
+function vigiarWhatsApp() {
+  clearInterval(vigiarWhatsApp.t);
+  desenharPainelWhats().catch(() => {});
+  vigiarWhatsApp.t = setInterval(async () => {
+    if (tela.aba !== 'respostas' || tela.subResposta !== 'whatsapp') { clearInterval(vigiarWhatsApp.t); return; }
     try { await desenharPainelWhats(); } catch { /* tenta de novo */ }
   }, 2000);
 }
@@ -226,7 +278,7 @@ async function desenharPainelWhats() {
   }
   const lista = (w.so_numeros ?? []).map(telefoneBonito).join('\n');
   corpo.innerHTML = `${topo}
-    <form id="form-teste" class="formulario">
+    <form id="form-teste" class="sub-bloco">
       <h3 class="titulo-sub">Modo teste</h3>
       <p class="suave">Para começar com calma: coloque aqui um ou mais números (o seu, de amigos). O robô só responde a eles; os outros clientes ficam para você responder. Deixe vazio para o robô atender todo mundo.</p>
       <label>Números que o robô responde <small>um por linha, com DDD</small>
@@ -280,6 +332,12 @@ async function atualizarTudo() {
 }
 
 // ---------- Conversas ----------
+function iniciais(nome) {
+  const t = String(nome ?? '').trim();
+  if (/^\d/.test(t)) return t.slice(-2);
+  const p = t.split(/\s+/).filter(Boolean);
+  return ((p[0]?.[0] ?? '?') + (p.length > 1 ? p.at(-1)[0] : '')).toUpperCase();
+}
 function seloConversa(c) {
   const s = [];
   if (c.canal === 'simulador') s.push('<span class="selo sim">simulador</span>');
@@ -299,11 +357,13 @@ async function atualizarConversas() {
   const busca = normalizarBusca($('#busca-conversas').value);
   const visiveis = busca ? conversas.filter((c) => normalizarBusca(`${c.nome} ${c.telefone}`).includes(busca)) : conversas;
   $('#lista-conversas').innerHTML = visiveis.length ? visiveis.map((c) => `
-    <li class="cartao item-conversa ${c.id === tela.conversaId ? 'selecionada' : ''}" data-conversa="${c.id}" tabindex="0">
+    <li class="cartao item-conversa ${c.id === tela.conversaId ? 'selecionada' : ''} ${c.nao_lidas ? 'nao-lida' : ''}" data-conversa="${c.id}" tabindex="0">
+      <span class="avatar" aria-hidden="true">${esc(iniciais(c.nome || c.telefone))}</span>
       <span class="nome">${esc(c.nome || telefoneBonito(c.telefone))}</span><span class="hora">${hora(c.ultima?.criado)}</span>
       <span class="previa">${c.ultima ? `${c.ultima.autor === 'robo' ? 'Robô: ' : c.ultima.autor === 'pedro' ? 'Você: ' : ''}${esc(c.ultima.texto)}` : ''}</span>
+      ${c.nao_lidas ? `<span class="nao-lidas" aria-label="${c.nao_lidas} não lidas">${c.nao_lidas}</span>` : ''}
       <span class="selos">${seloConversa(c)}</span>
-    </li>`).join('') : `<li class="vazio">${busca ? 'Nenhuma conversa com esse nome ou telefone.' : 'Nenhuma conversa ainda. Abra o Simulador e mande um "oi".'}</li>`;
+    </li>`).join('') : `<li class="vazio">${busca ? 'Nenhuma conversa com esse nome ou telefone.' : 'Nenhuma conversa ainda. Use "+ Nova conversa" ou teste o robô no Simulador.'}</li>`;
   if (tela.conversaId) await desenharConversa(tela.conversaId);
 }
 
@@ -329,66 +389,252 @@ async function abrirConversa(id) {
   await desenharConversa(id);
 }
 
+const ICONES = {
+  clipe: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 11-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a1.8 1.8 0 0 1-2.6-2.6l8.5-8.5"/></svg>',
+  microfone: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5"/></svg>',
+  documento: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5h8l4 4v15H6z"/><path d="M14 2.5v4h4"/></svg>',
+  enviar: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12 20 4l-6 16-3-7z"/></svg>',
+};
+const tamanhoBonito = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round((b || 0) / 1024))} KB`);
+function anexoHtml(a) {
+  if (!a?.url) return '';
+  const url = esc(a.url);
+  if (a.tipo === 'imagem') return `<a class="midia" href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="Foto${a.nome ? `: ${esc(a.nome)}` : ''}" loading="lazy"></a>`;
+  if (a.tipo === 'audio') return `<audio class="midia" controls preload="metadata" src="${url}" aria-label="Áudio"></audio>`;
+  if (a.tipo === 'video') return `<video class="midia" controls preload="metadata" src="${url}"></video>`;
+  return `<a class="arquivo" href="${url}" download="${esc(a.nome || 'arquivo')}">${ICONES.documento}<span class="t"><b>${esc(a.nome || 'Arquivo')}</b><small>${tamanhoBonito(a.tamanho)} · baixar</small></span></a>`;
+}
+function textoDaBolha(m) {
+  if (m.anexo) {
+    // Com o arquivo na tela, as marcas "[arquivo] nome" e "[foto]" sobram: fica só a legenda.
+    const t = m.anexo.tipo === 'documento' ? String(m.texto ?? '').replace(/^\[arquivo\].*$/s, '') : String(m.texto ?? '').replace(/^\[(foto|vídeo)\]\s*/, '');
+    return t ? negrito(t) : '';
+  }
+  if (m.tipo === 'audio') return '<i>Áudio recebido (abra no celular da loja)</i>';
+  if (m.tipo === 'imagem' && !m.texto) return '<i>Foto recebida (veja no celular da loja)</i>';
+  return negrito(m.texto);
+}
 function bolha(m, { simulador = false } = {}) {
   const autor = m.autor === 'robo' ? 'Robô' : m.autor === 'pedro' ? 'Você (Pedro)' : '';
   const fotos = (m.fotos ?? []).map((f) => `<img src="${esc(f)}" alt="" loading="lazy">`).join('');
-  const texto = `<div class="texto">${m.tipo === 'audio' ? '<i>Áudio recebido</i>' : m.tipo === 'imagem' && !m.texto ? '<i>Foto recebida (veja no celular da loja)</i>' : negrito(m.texto)}</div>`;
-  return `<div class="bolha ${m.direcao} ${m.autor}">${autor && !simulador ? `<span class="autor">${autor}</span>` : ''}${fotos}${texto}<div class="rodape">${hora(m.criado)}</div></div>`;
+  const t = textoDaBolha(m);
+  return `<div class="bolha ${m.direcao} ${m.autor} ${m.anexo ? `com-${m.anexo.tipo}` : ''}">${autor && !simulador ? `<span class="autor">${autor}</span>` : ''}${fotos}${anexoHtml(m.anexo)}${t ? `<div class="texto">${t}</div>` : ''}<div class="rodape">${hora(m.criado)}</div></div>`;
 }
 
+// A conversa aberta: o topo e as mensagens se atualizam sozinhos; a caixa de resposta fica (não perde o que está escrito,
+// o arquivo anexado nem a gravação) e o áudio que está tocando não para quando chega mensagem nova.
 async function desenharConversa(id) {
   let c;
   try { c = await api('GET', `/api/conversas/${id}`); } catch { tela.conversaId = null; $('#conversas').classList.remove('aberta'); return; }
-  const assinatura = JSON.stringify([c.mensagens.length, c.robo_ativo, c.aguardando_pedro, c.consulta?.id, c.pendente, c.cliente?.etapa]);
-  if (assinatura === tela.assinaturaConversa) return;
-  const rascunho = $('#resposta-pedro')?.value ?? '';
-  const estavaDigitando = document.activeElement === $('#resposta-pedro');
-  tela.assinaturaConversa = assinatura;
   const caixa = $('#conversa-aberta');
+  if (caixa.dataset.id !== String(id)) montarConversa(caixa, id);
+  const assinatura = JSON.stringify([c.robo_ativo, c.aguardando_pedro, c.consulta?.id, c.cliente?.etapa, c.cliente?.nome, c.cliente?.procura]);
+  if (assinatura !== tela.assinaturaConversa) {
+    tela.assinaturaConversa = assinatura;
+    $('#conv-cabeca').innerHTML = `
+      <div class="conv-topo">
+        <button class="botao fantasma pequeno voltar" id="voltar-lista" aria-label="Voltar para a lista">Voltar</button>
+        <span class="avatar grande" aria-hidden="true">${esc(iniciais(c.cliente?.nome || c.cliente?.telefone))}</span>
+        <div class="quem"><b>${esc(c.cliente?.nome || 'Sem nome')}</b><span class="suave pequeno">${esc(telefoneBonito(c.cliente?.telefone))} · ${esc(c.cliente?.etapa)}${c.cliente?.procura ? ` · procura: ${esc(c.cliente.procura)}` : ''}</span></div>
+        <label class="interruptor" title="Liga ou desliga o robô só nesta conversa">Robô aqui <input type="checkbox" id="robo-conversa" ${c.robo_ativo ? 'checked' : ''}></label>
+      </div>
+      ${c.aguardando_pedro ? '<div class="faixa laranja">Esta conversa está esperando você responder.</div>' : ''}
+      ${!c.robo_ativo && !c.aguardando_pedro ? '<div class="faixa">Robô calado nesta conversa. Ligue em "Robô aqui" para ele voltar.</div>' : ''}
+      ${c.consulta ? `<div class="faixa azul"><span>A consultar: <b>${esc(c.consulta.pedido)}</b></span><button class="botao pequeno primario" data-consulta-conv="${c.consulta.id}">Lançar e enviar</button></div>` : ''}`;
+    $('#voltar-lista').addEventListener('click', () => { tela.conversaId = null; $('#conversas').classList.remove('aberta'); atualizarConversas(); });
+    $('#robo-conversa').addEventListener('change', async (e) => {
+      await api('POST', `/api/conversas/${id}/robo`, { ativo: e.target.checked });
+      tela.assinaturaConversa = '';
+      await atualizarConversas();
+      await atualizarEstado();
+    });
+    $('[data-consulta-conv]', caixa)?.addEventListener('click', (e) => abrirConsulta(Number(e.target.dataset.consultaConv)));
+  }
+  const lista = $('#mensagens');
+  const ja = Number(lista.dataset.qtd ?? -1);
+  const noFim = lista.scrollHeight - lista.scrollTop - lista.clientHeight < 80;
+  if (c.mensagens.length !== ja) {
+    if (ja > 0 && c.mensagens.length > ja) lista.insertAdjacentHTML('beforeend', c.mensagens.slice(ja).map((m) => bolha(m)).join(''));
+    else lista.innerHTML = c.mensagens.map((m) => bolha(m)).join('') || '<div class="vazio">Sem mensagens.</div>';
+    lista.dataset.qtd = c.mensagens.length;
+    if (noFim || ja <= 0) lista.scrollTop = lista.scrollHeight;
+  }
+}
+
+function montarConversa(caixa, id) {
+  pararGravacao(false);
+  tela.anexo = null;
+  tela.assinaturaConversa = '';
+  caixa.dataset.id = id;
   caixa.innerHTML = `
-    <div class="conv-topo">
-      <button class="botao fantasma pequeno voltar" id="voltar-lista" aria-label="Voltar para a lista">Voltar</button>
-      <div class="quem"><b>${esc(c.cliente?.nome || 'Sem nome')}</b><span class="suave pequeno">${esc(telefoneBonito(c.cliente?.telefone))} · ${esc(c.cliente?.etapa)}${c.cliente?.procura ? ` · procura: ${esc(c.cliente.procura)}` : ''}</span></div>
-      <label class="interruptor" title="Liga ou desliga o robô só nesta conversa">Robô aqui <input type="checkbox" id="robo-conversa" ${c.robo_ativo ? 'checked' : ''}></label>
-    </div>
-    ${c.aguardando_pedro ? '<div class="faixa laranja">Esta conversa está esperando você responder.</div>' : ''}
-    ${!c.robo_ativo && !c.aguardando_pedro ? '<div class="faixa">Robô calado nesta conversa. Ligue em "Robô aqui" para ele voltar.</div>' : ''}
-    ${c.consulta ? `<div class="faixa azul"><span>A consultar: <b>${esc(c.consulta.pedido)}</b></span><button class="botao pequeno primario" data-consulta-conv="${c.consulta.id}">Lançar e enviar</button></div>` : ''}
-    <div class="mensagens" id="mensagens">${c.mensagens.map((m) => bolha(m)).join('') || '<div class="vazio">Sem mensagens.</div>'}</div>
+    <div id="conv-cabeca"></div>
+    <div class="mensagens" id="mensagens"></div>
     <div class="extras-resposta">
       <button type="button" class="botao pequeno" id="mandar-bike">Mandar bike</button>
       <select id="texto-pronto" class="pequeno" aria-label="Inserir texto pronto"><option value="">Texto pronto…</option></select>
     </div>
+    <div class="anexo-pendente" id="anexo-pendente" hidden></div>
     <form class="responder" id="form-responder">
-      <textarea id="resposta-pedro" placeholder="Responder como Pedro…" title="Sai pelo número da loja" rows="1"></textarea>
-      <button class="botao primario" type="submit">Enviar</button>
-    </form>`;
+      <button type="button" class="botao-icone" id="anexar" title="Anexar foto, vídeo, áudio ou documento" aria-label="Anexar arquivo">${ICONES.clipe}</button>
+      <input type="file" id="arquivo-anexo" hidden>
+      <textarea id="resposta-pedro" placeholder="Mensagem" title="Sai pelo número da loja, como você" rows="1"></textarea>
+      <button type="button" class="botao-icone" id="gravar" title="Gravar áudio" aria-label="Gravar áudio">${ICONES.microfone}</button>
+      <button class="botao primario" type="submit" aria-label="Enviar">Enviar</button>
+    </form>
+    <div class="gravando" id="gravando" hidden role="status">
+      <span class="ponto-rec" aria-hidden="true"></span><span>Gravando <b id="tempo-gravacao">0:00</b></span>
+      <span class="espaco"></span>
+      <button type="button" class="botao pequeno fantasma" id="cancelar-gravacao">Cancelar</button>
+      <button type="button" class="botao pequeno primario" id="parar-gravacao">Parar e enviar</button>
+    </div>`;
   ligarExtrasDaConversa(id);
-  $('#resposta-pedro').value = rascunho;
-  if (estavaDigitando) $('#resposta-pedro').focus();
-  const lista = $('#mensagens');
-  lista.scrollTop = lista.scrollHeight;
-  $('#voltar-lista').addEventListener('click', () => { tela.conversaId = null; $('#conversas').classList.remove('aberta'); atualizarConversas(); });
-  $('#robo-conversa').addEventListener('change', async (e) => {
-    await api('POST', `/api/conversas/${id}/robo`, { ativo: e.target.checked });
+  const campo = $('#resposta-pedro');
+  // Enter envia; Shift+Enter quebra a linha. O campo cresce com o texto.
+  campo.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); $('#form-responder').requestSubmit(); } });
+  campo.addEventListener('input', () => { campo.style.height = 'auto'; campo.style.height = `${Math.min(campo.scrollHeight, 160)}px`; });
+  $('#anexar').addEventListener('click', () => $('#arquivo-anexo').click());
+  $('#arquivo-anexo').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) anexarArquivo(f); });
+  $('#anexo-pendente').addEventListener('click', (e) => { if (e.target.closest('[data-tirar-anexo]')) { tela.anexo = null; desenharAnexo(); } });
+  $('#gravar').addEventListener('click', () => comecarGravacao(id));
+  $('#cancelar-gravacao').addEventListener('click', () => pararGravacao(false));
+  $('#parar-gravacao').addEventListener('click', () => pararGravacao(true));
+  $('#form-responder').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const texto = campo.value.trim();
+    if (tela.anexo?.enviando) { avisar('Espere o arquivo terminar de carregar.'); return; }
+    if (!texto && !tela.anexo) return;
+    await enviarResposta(id, { texto, anexo: tela.anexo });
+  });
+}
+
+async function enviarResposta(id, { texto = '', anexo = null }) {
+  const botao = $('#form-responder button[type=submit]');
+  botao.disabled = true;
+  try {
+    await api('POST', `/api/conversas/${id}/responder`, { texto, ...(anexo ? { anexo } : {}) });
+    if (texto) { $('#resposta-pedro').value = ''; $('#resposta-pedro').style.height = ''; }
+    if (anexo && tela.anexo === anexo) { tela.anexo = null; desenharAnexo(); }
     tela.assinaturaConversa = '';
     await atualizarConversas();
     await atualizarEstado();
-  });
-  $('[data-consulta-conv]', caixa)?.addEventListener('click', (e) => abrirConsulta(Number(e.target.dataset.consultaConv)));
-  $('#form-responder').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const texto = $('#resposta-pedro').value.trim();
-    if (!texto) return;
+  } catch (err) { avisar(err.message); } finally { botao.disabled = false; }
+}
+
+// ---------- Anexos e áudio ----------
+const LIMITE_ANEXO = 16 * 1024 * 1024;
+const lerComoDataUrl = (blob) => new Promise((ok, falha) => {
+  const r = new FileReader();
+  r.onload = () => ok(r.result);
+  r.onerror = () => falha(new Error('Não deu para ler o arquivo.'));
+  r.readAsDataURL(blob);
+});
+async function subirArquivo(blob, { nome, voz = false }) {
+  if (blob.size > LIMITE_ANEXO) throw new Error('Arquivo grande demais. O WhatsApp aceita até 16 MB.');
+  const dados = await lerComoDataUrl(blob);
+  return api('POST', '/api/arquivos', { nome, mime: blob.type || 'application/octet-stream', dados, voz });
+}
+function desenharAnexo() {
+  const caixa = $('#anexo-pendente');
+  if (!caixa) return;
+  const a = tela.anexo;
+  caixa.hidden = !a;
+  if (!a) { caixa.innerHTML = ''; return; }
+  const previa = a.enviando ? '<span class="carregando" aria-hidden="true"></span>'
+    : a.tipo === 'imagem' ? `<img src="${esc(a.url)}" alt="">` : a.tipo === 'audio' ? `<audio controls src="${esc(a.url)}"></audio>` : ICONES.documento;
+  caixa.innerHTML = `${previa}<span class="t"><b>${esc(a.nome)}</b><small>${a.enviando ? 'carregando…' : `${tamanhoBonito(a.tamanho)} · escreva uma legenda se quiser e clique em Enviar`}</small></span>
+    <button type="button" class="botao pequeno fantasma" data-tirar-anexo aria-label="Tirar arquivo">Tirar</button>`;
+}
+async function anexarArquivo(arquivo) {
+  const marca = { enviando: true, nome: arquivo.name, tamanho: arquivo.size };
+  tela.anexo = marca;
+  desenharAnexo();
+  try {
+    const a = await subirArquivo(arquivo, { nome: arquivo.name });
+    if (tela.anexo === marca) { tela.anexo = a; desenharAnexo(); $('#resposta-pedro')?.focus(); }
+  } catch (err) {
+    if (tela.anexo === marca) { tela.anexo = null; desenharAnexo(); }
+    avisar(err.message);
+  }
+}
+
+const gravacao = { gravador: null, partes: [], inicio: 0, relogio: null, conversa: null, enviar: false, fluxo: null };
+async function comecarGravacao(id) {
+  if (gravacao.gravador) return;
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    avisar('Este navegador não deixa gravar áudio aqui. No celular pela rede da loja o navegador bloqueia o microfone: grave no computador da loja, ou anexe um áudio pelo clipe.');
+    return;
+  }
+  let fluxo;
+  try { fluxo = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch {
+    avisar('O microfone não foi liberado. Clique no cadeado ao lado do endereço e permita o microfone.');
+    return;
+  }
+  const tipo = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported(t)) ?? '';
+  const gravador = new MediaRecorder(fluxo, tipo ? { mimeType: tipo } : {});
+  Object.assign(gravacao, { gravador, partes: [], inicio: Date.now(), conversa: id, enviar: false, fluxo });
+  gravador.addEventListener('dataavailable', (e) => { if (e.data.size) gravacao.partes.push(e.data); });
+  gravador.addEventListener('stop', async () => {
+    fluxo.getTracks().forEach((t) => t.stop());
+    const { enviar, partes, conversa } = gravacao;
+    Object.assign(gravacao, { gravador: null, partes: [], fluxo: null });
+    if (!enviar || !partes.length) return;
+    const blob = new Blob(partes, { type: gravador.mimeType || tipo || 'audio/webm' });
     try {
-      await api('POST', `/api/conversas/${id}/responder`, { texto });
-      $('#resposta-pedro').value = '';
-      tela.assinaturaConversa = '';
-      await atualizarConversas();
-      await atualizarEstado();
+      recado('Enviando áudio…');
+      const anexo = await subirArquivo(blob, { nome: 'Áudio', voz: true });
+      await enviarResposta(conversa, { anexo });
+      recado('Áudio enviado');
     } catch (err) { avisar(err.message); }
   });
+  gravador.start(250);
+  $('#gravando').hidden = false;
+  $('#form-responder').hidden = true;
+  clearInterval(gravacao.relogio);
+  gravacao.relogio = setInterval(() => {
+    const s = Math.floor((Date.now() - gravacao.inicio) / 1000);
+    const t = $('#tempo-gravacao');
+    if (t) t.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    if (s >= 300) pararGravacao(true); // no máximo 5 minutos
+  }, 250);
 }
+function pararGravacao(enviar) {
+  clearInterval(gravacao.relogio);
+  if ($('#gravando')) { $('#gravando').hidden = true; $('#form-responder').hidden = false; }
+  if (!gravacao.gravador) return;
+  gravacao.enviar = enviar;
+  if (gravacao.gravador.state !== 'inactive') gravacao.gravador.stop();
+}
+
+// ---------- Nova conversa: Pedro chama um número ----------
+function abrirNovaConversa({ telefone = '', nome = '' } = {}) {
+  abrirModal(`<form class="formulario" id="form-nova">
+    <div class="modal-topo"><h2 class="titulo-secao">Nova conversa</h2><button type="button" class="botao fantasma" data-fechar>Fechar</button></div>
+    <p class="suave">A mensagem sai pelo WhatsApp da loja, como você. O robô fica calado nessa conversa até você ligar "Robô aqui".</p>
+    <div class="grade-campos">
+      <label>Telefone <small>com DDD</small><input name="telefone" inputmode="tel" autocomplete="off" required placeholder="(11) 98888-1234" value="${esc(telefone ? telefoneBonito(telefone) : '')}"></label>
+      <label>Nome <small>opcional</small><input name="nome" maxlength="80" value="${esc(nome)}"></label>
+    </div>
+    <label>Mensagem <textarea name="texto" rows="4" required placeholder="Oi! Aqui é o Pedro, da loja de bikes…"></textarea></label>
+    <p class="cuidado pequeno">Chame só quem conhece a loja (quem pediu retorno, por exemplo). Mandar para muita gente que não chamou pode bloquear o chip. Limite: 20 conversas novas por dia.</p>
+    <p class="erro" id="erro-nova" role="alert"></p>
+    <div class="acoes"><span class="espaco"></span><button type="button" class="botao" data-fechar>Cancelar</button><button type="submit" class="botao primario">Enviar mensagem</button></div>
+  </form>`);
+  const form = $('#form-nova');
+  form[telefone ? 'texto' : 'telefone'].focus();
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const botao = $('button[type=submit]', form);
+    botao.disabled = true;
+    try {
+      const r = await api('POST', '/api/conversas/nova', { telefone: form.telefone.value, nome: form.nome.value, texto: form.texto.value });
+      fecharModal();
+      trocarAba('conversas');
+      await abrirConversa(r.conversa_id);
+      recado('Mensagem enviada');
+    } catch (err) { $('#erro-nova').textContent = err.message; botao.disabled = false; }
+  });
+}
+$('#nova-conversa').addEventListener('click', () => abrirNovaConversa());
 
 // ---------- Simulador ----------
 function novoNumeroTeste() { return `5511900${String(Math.floor(Math.random() * 1e6)).padStart(6, '0')}`; }
@@ -858,7 +1104,7 @@ function abrirCliente(id, { focar } = {}) {
     <div class="acoes">
       <button type="button" class="botao perigo" id="apagar-cliente">Apagar cliente</button>
       <span class="espaco"></span>
-      ${c.conversa_id ? '<button type="button" class="botao" id="ver-conversa">Abrir conversa</button>' : ''}
+      ${c.conversa_id ? '<button type="button" class="botao" id="ver-conversa">Abrir conversa</button>' : '<button type="button" class="botao" id="mandar-mensagem">Mandar mensagem</button>'}
       <button type="submit" class="botao primario">Salvar</button>
     </div>
   </form>`);
@@ -882,6 +1128,7 @@ function abrirCliente(id, { focar } = {}) {
     await atualizarTudo();
   });
   $('#ver-conversa')?.addEventListener('click', async () => { fecharModal(); trocarAba('conversas'); await abrirConversa(c.conversa_id); });
+  $('#mandar-mensagem')?.addEventListener('click', () => abrirNovaConversa({ telefone: c.telefone, nome: c.nome }));
 }
 
 // ---------- Respostas: frases, palavras-chave, respostas rápidas, menu e teste ----------
@@ -938,10 +1185,16 @@ const NOMES_ACAO = {
   chamar_pedro: 'Chama você e para de responder', nada: 'Não responde',
 };
 
+const SEM_TESTE = ['whatsapp', 'dados', 'horario'];
 function abrirSubResposta(sub) {
   tela.subResposta = sub;
-  $$('#sub-respostas [data-sub-aba]').forEach((b) => b.classList.toggle('ativo', b.dataset.subAba === sub));
+  $$('#sub-respostas [data-sub-aba]').forEach((b) => { b.classList.toggle('ativo', b.dataset.subAba === sub); b.setAttribute('aria-current', b.dataset.subAba === sub ? 'page' : 'false'); });
   $$('.col-config [data-sub]').forEach((f) => { f.hidden = f.dataset.sub !== sub; });
+  // A caixa "Testar o robô" só aparece onde faz sentido.
+  $('#caixa-testar').hidden = SEM_TESTE.includes(sub);
+  $('.layout-respostas').classList.toggle('sem-teste', SEM_TESTE.includes(sub));
+  if (sub === 'whatsapp') vigiarWhatsApp();
+  if (sub === 'horario') desenharHorario();
 }
 $('#sub-respostas').addEventListener('click', (e) => {
   const sub = e.target.closest('[data-sub-aba]')?.dataset.subAba;
@@ -1201,7 +1454,7 @@ function ligarExtrasDaConversa(id) {
     if (e.target.options.length > 1) return;
     e.target.insertAdjacentHTML('beforeend', lista.length
       ? lista.map((x, i) => `<option value="${i}">${esc(x.rotulo)}</option>`).join('')
-      : '<option disabled>Nenhum ainda (aba Respostas)</option>');
+      : '<option disabled>Nenhum ainda (aba Configurar)</option>');
   });
   $('#texto-pronto').addEventListener('change', async (e) => {
     const x = (await textosProntos())[Number(e.target.value)];
