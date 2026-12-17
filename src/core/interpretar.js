@@ -24,11 +24,11 @@ const SEMINOVA = /\b(usada|usadas|usado|seminova|seminovas|semi nova|semi-nova|s
 const MAIS = /\b(outras opcoes|mais opcoes|outras bikes|tem outra|tem outras|tem mais|outros modelos|mais alguma)\b/;
 const PROCURA = /\b(bike|bikes|bicicleta|bicicletas|magrela|procuro|procurando|preciso de uma|quero uma|tem alguma)\b/;
 const INFO = {
-  entrega: /\b(entrega|entregam|entregar|frete|envia|enviam|mandam pra|manda pra)\b/,
-  garantia: /\bgarantia\b/,
-  endereco: /\b(endereco|onde fica|onde voces ficam|onde e a loja|localizacao|qual o local)\b/,
-  pagamento: /\b(pagamento|pix|cartao|boleto|parcelam|parcelar|forma de pag|formas de pag|aceita|aceitam)\b/,
-  horario: /\b(horario|que horas|abre|abrem|aberto|aberta|funciona|funcionam|funcionamento)\b|\bhoras fecha\b/,
+  entrega: /\b(entreg(a|as|am|ar|amos|ue|uem|ador)|fretes?|envi(a|am|ar|o|os)|mandam pra|manda pra|delivery|motoboy)\b/,
+  garantia: /\bgarantias?\b/,
+  endereco: /\b(enderecos?|onde fica|onde voces ficam|onde e a loja|localizacao|qual o local|como chego|como chegar)\b/,
+  pagamento: /\b(pagamentos?|pix|cart(ao|oes)|credito|debito|boletos?|parcel(a|as|am|ar|ado|ada|amento)|forma de pag|formas de pag|aceita|aceitam|a vista)\b/,
+  horario: /\b(horarios?|que horas|abre|abrem|aberto|aberta|funciona|funcionam|funcionamento)\b|\bhoras fecha\b/,
 };
 const USO = [
   ['eletrica', /\beletric/],

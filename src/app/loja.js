@@ -165,7 +165,7 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
       // Conversa do simulador nunca vai para o WhatsApp de verdade.
       if (conv.canal === 'simulador') continue;
       try {
-        await canal.enviar(cliente.telefone, { texto: m.texto, fotos: m.fotos ?? [] });
+        await canal.enviar(cliente.telefone, { texto: m.texto, fotos: m.fotos ?? [], autor });
       } catch (e) {
         banco.atualizar('conversas', conv.id, { aguardando_pedro: true, atualizado: agora() });
         criarAlerta('falha_envio', `Não consegui mandar a mensagem para ${nomeCliente(cliente)} pelo WhatsApp (${e.message}). Responda pelo celular da loja.`, conv.id);

@@ -104,6 +104,7 @@ export function criarWhatsApp({
   let avisouQueda = false;
   const enviadasPorAqui = new Set(); // ids das mensagens que o painel/robô mandou (o resto é o Pedro no celular)
   const jidDoTelefone = new Map(); // telefone -> endereço por onde o cliente falou
+  const ultimaDoCliente = new Map(); // endereço -> última mensagem do cliente (para manter a conversa "não lida")
 
   const mudar = (novo) => { situacao = { ...situacao, ...novo, desde: agora() }; };
   const silencioso = { level: 'silent', child() { return this; }, trace() {}, debug() {}, info() {}, warn() {}, error() {}, fatal() {} };
@@ -196,8 +197,9 @@ export function criarWhatsApp({
       await aoPedroResponder(lida.telefone, lida.tipo === 'audio' ? '(áudio)' : (lida.texto || '(foto)'));
       return;
     }
+    // Não marca como lida: a mensagem continua "não lida" no celular da loja até o Pedro abrir.
+    ultimaDoCliente.set(lida.jid, { key: msg.key, messageTimestamp: msg.messageTimestamp });
     await aoReceber({ telefone: lida.telefone, nome: lida.nome, tipo: lida.tipo, texto: lida.texto, ext_id: lida.ext_id, canal: 'whatsapp' });
-    try { await sock?.readMessages?.([msg.key]); } catch { /* não é importante */ }
   }
 
   async function aguardarConexao() {
@@ -214,7 +216,7 @@ export function criarWhatsApp({
     if (enviadasPorAqui.size > 2000) enviadasPorAqui.delete(enviadasPorAqui.values().next().value);
   }
 
-  async function enviar(telefone, { texto = '', fotos = [] } = {}) {
+  async function enviar(telefone, { texto = '', fotos = [], autor = 'robo' } = {}) {
     await aguardarConexao();
     const tel = digitos(telefone);
     const jid = jidDoTelefone.get(tel) ?? `${tel}@s.whatsapp.net`;
@@ -226,6 +228,11 @@ export function criarWhatsApp({
     }
     if (String(texto).trim()) await mandar(jid, { text: String(texto) }, baileys);
     try { await sock.sendPresenceUpdate?.('paused', jid); } catch { /* segue */ }
+    // Resposta do robô: deixa a conversa marcada como "não lida" no celular, para o Pedro ver depois.
+    const ultima = ultimaDoCliente.get(jid);
+    if (autor === 'robo' && ultima && sock?.chatModify) {
+      try { await sock.chatModify({ markRead: false, lastMessages: [ultima] }, jid); } catch (e) { log.warn?.('Não deu para marcar como não lida:', e.message); }
+    }
   }
 
   return {

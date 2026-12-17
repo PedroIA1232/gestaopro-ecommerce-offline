@@ -3,6 +3,7 @@
 // Funciona igual com o leitor por palavras-chave ou com a IA: é aplicado depois da leitura.
 
 import { normalizar } from './interpretar.js';
+import { contemChave, palavrasDe } from './casar.js';
 
 export const FRASES_PADRAO = {
   saudacao: 'Olá! Sou o assistente virtual da {loja}.',
@@ -77,25 +78,24 @@ export function textoMenu(menu) {
   return [menu.abertura, ...menu.opcoes.map((o, i) => `*${i + 1}* - ${o.rotulo}`)].join('\n');
 }
 
-const escapar = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-function contem(texto, palavra) {
-  const p = normalizar(palavra);
-  return p.length > 0 && new RegExp(`(^|[^a-z0-9])${escapar(p)}($|[^a-z0-9])`).test(texto);
-}
+// Comparação tolerante (plural, verbo, ordem das palavras, erro de digitação): veja casar.js.
+const contem = (palavrasMsg, chave) => contemChave(palavrasMsg, chave);
 
 // Junta o que o leitor entendeu com o que o Pedro configurou.
 // Devolve a classificação ampliada e "extras" para a decisão.
 export function aplicarPersonalizacao(classificacao, textos, cfg = {}) {
   const c = { ...classificacao, intencoes: [...classificacao.intencoes], info: [...(classificacao.info ?? [])] };
   const partes = (Array.isArray(textos) ? textos : [textos]).map(normalizar).filter(Boolean);
-  const t = partes.join(' . ');
-  const extras = { respostas: [], chamarPedro: null, mostrarMenu: false };
+  const t = palavrasDe(partes.join(' . '));
+  const extras = { respostas: [], chamarPedro: null, mostrarMenu: false, bateu: [] };
   const add = (lista, v) => { if (!lista.includes(v)) lista.push(v); };
 
   // Palavras extras do Pedro.
   for (const [cat, palavras] of Object.entries(cfg.palavras ?? {})) {
     const def = CATEGORIAS_PALAVRAS[cat];
-    if (!def || !(palavras ?? []).some((p) => contem(t, p))) continue;
+    const achou = (palavras ?? []).find((p) => contem(t, p));
+    if (!def || !achou) continue;
+    extras.bateu.push({ onde: 'palavra', categoria: cat, palavra: achou });
     if (def.tipo === 'intencao') add(c.intencoes, def.valor);
     if (def.tipo === 'info') { add(c.info, def.valor); add(c.intencoes, 'info'); }
     if (def.tipo === 'uso' && !c.uso) { c.uso = def.valor; add(c.intencoes, 'procura'); }
@@ -121,7 +121,9 @@ export function aplicarPersonalizacao(classificacao, textos, cfg = {}) {
 
   // Respostas rápidas.
   for (const r of cfg.rapidas ?? []) {
-    if (!(r.palavras ?? []).some((p) => contem(t, p))) continue;
+    const achou = (r.palavras ?? []).find((p) => contem(t, p));
+    if (!achou) continue;
+    extras.bateu.push({ onde: 'rapida', palavra: achou });
     if (r.chamar_pedro) { extras.chamarPedro ??= { texto: r.texto, palavra: r.palavras.find((p) => contem(t, p)) }; continue; }
     if (r.texto && !extras.respostas.includes(r.texto)) extras.respostas.push(r.texto);
   }

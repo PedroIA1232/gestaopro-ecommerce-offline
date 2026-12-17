@@ -82,6 +82,7 @@ function whatsappDeMentira() {
         opcoes, ev: new EventEmitter(), user: { id: '5511900001111:3@s.whatsapp.net' }, enviadas: [], lidas: [],
         sendMessage: async (jid, conteudo, op) => { s.enviadas.push({ jid, conteudo, id: op.messageId }); return { key: { id: op.messageId } }; },
         sendPresenceUpdate: async () => {}, readMessages: async (k) => { s.lidas.push(...k); },
+        naoLidas: [], chatModify: async (mod, jid) => { if (mod.markRead === false) s.naoLidas.push([jid, mod.lastMessages[0].key.id]); },
         logout: async () => {}, end: () => {},
       };
       sockets.push(s);
@@ -119,12 +120,18 @@ test('mostra o QR, conecta e não marca "online" (o celular da loja segue com no
   assert.deepEqual([w.estado().estado, w.estado().numero, w.estado().qr], ['conectado', '5511900001111', null]);
 });
 
-test('cliente manda mensagem: vai para a loja e fica marcada como lida', async () => {
-  const { abrir, chegou, recebidas, sock } = await montarWhats();
+test('cliente manda mensagem: vai para a loja e NÃO fica marcada como lida no celular', async () => {
+  const { w, abrir, chegou, recebidas, sock } = await montarWhats();
   abrir();
   await chegou(msgDe('5511988887777@s.whatsapp.net', { conversation: 'oi' }, { id: 'M1' }));
   assert.deepEqual(recebidas, [{ telefone: '5511988887777', nome: 'Ana', tipo: 'texto', texto: 'oi', ext_id: 'M1', canal: 'whatsapp' }]);
-  assert.equal(sock().lidas[0].id, 'M1');
+  assert.equal(sock().lidas.length, 0);
+  // Depois que o robô responde, a conversa volta a aparecer como "não lida" para o Pedro.
+  await w.enviar('5511988887777', { texto: 'Olá!', autor: 'robo' });
+  assert.deepEqual(sock().naoLidas, [['5511988887777@s.whatsapp.net', 'M1']]);
+  // Resposta do Pedro pelo painel não mexe nisso.
+  await w.enviar('5511988887777', { texto: 'Oi, é o Pedro', autor: 'pedro' });
+  assert.equal(sock().naoLidas.length, 1);
 });
 
 test('grupo e mensagem antiga (de antes de conectar) não chegam na loja', async () => {
