@@ -18,6 +18,15 @@ export class ErroUsuario extends Error {
 
 const soDigitos = (t) => String(t ?? '').replace(/\D/g, '');
 
+// Celular brasileiro aparece com ou sem o 9 na frente (o WhatsApp às vezes usa o formato antigo).
+export function variantesTelefone(tel) {
+  const t = soDigitos(tel);
+  const v = [t];
+  if (/^55\d{2}9\d{8}$/.test(t)) v.push(t.slice(0, 4) + t.slice(5));
+  else if (/^55\d{2}[6-9]\d{7}$/.test(t)) v.push(`${t.slice(0, 4)}9${t.slice(4)}`);
+  return v;
+}
+
 export function criarLoja({ banco, interpretar, canal = { enviar: async () => {} }, agora = () => Date.now(), esperaMs = 6000, leitor = 'palavras' }) {
   const processando = new Set();
 
@@ -36,6 +45,7 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
     return {
       robo: lerConfig('robo'), respostas: lerConfig('respostas'), marcas_consulta: lerConfig('marcas_consulta'),
       frases: lerConfig('frases'), palavras: lerConfig('palavras'), rapidas: lerConfig('rapidas'), menu: lerConfig('menu'),
+      whatsapp: lerConfig('whatsapp'),
     };
   }
   // Tudo o que a aba "Robô" do painel edita, com os padrões para mostrar.
@@ -71,6 +81,20 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
       .map((m) => String(m).trim()).filter(Boolean))];
     return gravarConfig('marcas_consulta', limpa);
   }
+  // Modo teste: lista de números que o robô pode responder pelo WhatsApp (vazia = todos).
+  function salvarModoTeste(numeros) {
+    const lista = [...new Set((Array.isArray(numeros) ? numeros : String(numeros ?? '').split(/[\n,;]+/))
+      .map((n) => soDigitos(n)).filter(Boolean).map((n) => (n.length <= 11 ? `55${n}` : n)))];
+    if (lista.some((n) => n.length < 12 || n.length > 13)) throw new ErroUsuario('Confira os números do modo teste: use DDD + número, ex.: 11 91234-5678.');
+    return gravarConfig('whatsapp', { ...lerConfig('whatsapp'), so_numeros: lista.slice(0, 30) });
+  }
+  const liberadoNoTeste = (conv) => {
+    if (conv.canal !== 'whatsapp') return true;
+    const lista = lerConfig('whatsapp').so_numeros ?? [];
+    if (!lista.length) return true;
+    const tel = clienteDaConversa(conv)?.telefone;
+    return variantesTelefone(tel).some((v) => lista.some((n) => variantesTelefone(n).includes(v)));
+  };
   const roboLigadoAgora = () => roboLigado(lerConfig('robo'), agora());
 
   // ---------- Alertas ----------
@@ -84,8 +108,9 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
   function clienteDaConversa(conv) { return banco.obter('clientes', conv.cliente_id); }
   const nomeCliente = (c) => c?.nome || c?.telefone || 'Cliente';
 
+  const acharCliente = (telefone) => variantesTelefone(telefone).map((t) => banco.listar('clientes', { telefone: t })[0]).find(Boolean);
   function acharOuCriarConversa(telefone, nome, canalNome) {
-    let cliente = banco.listar('clientes', { telefone })[0];
+    let cliente = acharCliente(telefone);
     if (!cliente) {
       cliente = banco.inserir('clientes', {
         telefone, nome: nome || '', procura: '', etapa: 'Novo', anotacoes: '', proximo_contato: '', valor_venda: null, criado: agora(), atualizado: agora(), etapa_em: agora(),
@@ -137,9 +162,18 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
       banco.inserir('mensagens', {
         conversa_id: conv.id, ext_id: null, direcao: 'saida', autor, tipo: 'texto', texto: m.texto, fotos: m.fotos ?? [], lote, criado: agora(),
       });
-      await canal.enviar(cliente.telefone, { texto: m.texto, fotos: m.fotos ?? [] });
+      // Conversa do simulador nunca vai para o WhatsApp de verdade.
+      if (conv.canal === 'simulador') continue;
+      try {
+        await canal.enviar(cliente.telefone, { texto: m.texto, fotos: m.fotos ?? [] });
+      } catch (e) {
+        banco.atualizar('conversas', conv.id, { aguardando_pedro: true, atualizado: agora() });
+        criarAlerta('falha_envio', `Não consegui mandar a mensagem para ${nomeCliente(cliente)} pelo WhatsApp (${e.message}). Responda pelo celular da loja.`, conv.id);
+        return { enviado: false };
+      }
     }
     banco.atualizar('conversas', conv.id, { atualizado: agora() });
+    return { enviado: true };
   }
 
   // Passa pelas conversas que já esperaram o cliente terminar de digitar.
@@ -171,7 +205,7 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
     try {
       let conv = banco.obter('conversas', id);
       if (!conv) return { acao: 'nada' };
-      if (!conv.robo_ativo || !roboLigadoAgora()) {
+      if (!conv.robo_ativo || !roboLigadoAgora() || !liberadoNoTeste(conv)) {
         banco.atualizar('conversas', id, { pendente: false, aguardando_pedro: entradasNaoLidas(conv).length > 0 });
         return { acao: 'para_o_pedro' };
       }
@@ -184,6 +218,7 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
       const marcas = [...new Set([...cfg.marcas_consulta, ...bikes.map((b) => b.marca)])];
       const textos = novas.filter((m) => m.tipo === 'texto').map((m) => m.texto);
       const temAudio = novas.some((m) => m.tipo === 'audio');
+      const temFoto = !textos.some((t) => t.trim()) && novas.some((m) => m.tipo === 'imagem');
 
       let classificacao;
       try {
@@ -211,7 +246,7 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
       const p = aplicarPersonalizacao(classificacao, textos, cfg);
       const d = decidir({
         classificacao: p.classificacao, perfil: conv.perfil, bikes, config: cfg, primeiraResposta: !conv.apresentou,
-        ofertadas: conv.ofertadas, temAudio, consultaPendente, extras: p.extras,
+        ofertadas: conv.ofertadas, temAudio, temFoto, consultaPendente, extras: p.extras,
       });
 
       banco.atualizar('conversas', id, {
@@ -262,11 +297,12 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
 
   // Para a etapa 6: Pedro respondeu direto pelo celular da loja.
   function registrarRespostaDoCelular(telefone, texto) {
-    const cliente = banco.listar('clientes', { telefone: soDigitos(telefone) })[0];
+    const cliente = acharCliente(telefone);
     const conv = cliente && banco.listar('conversas', { cliente_id: cliente.id })[0];
     if (!conv) return { ok: false };
+    const t = String(texto ?? '').trim() || '(foto ou arquivo)';
     pedroAssumiu(conv);
-    banco.inserir('mensagens', { conversa_id: conv.id, ext_id: null, direcao: 'saida', autor: 'pedro', tipo: 'texto', texto, fotos: [], lote: `cel-${agora()}`, criado: agora() });
+    banco.inserir('mensagens', { conversa_id: conv.id, ext_id: null, direcao: 'saida', autor: 'pedro', tipo: 'texto', texto: t.slice(0, 4000), fotos: [], lote: `cel-${agora()}`, criado: agora() });
     return { ok: true };
   }
 
@@ -290,7 +326,7 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
       return {
         id: conv.id, cliente_id: conv.cliente_id, nome: cliente?.nome ?? '', telefone: cliente?.telefone ?? '', etapa: cliente?.etapa,
         robo_ativo: conv.robo_ativo, aguardando_pedro: conv.aguardando_pedro, pendente: conv.pendente, canal: conv.canal,
-        ultima: ultima ? { texto: ultima.tipo === 'audio' ? 'Áudio' : ultima.texto, autor: ultima.autor, criado: ultima.criado } : null,
+        ultima: ultima ? { texto: ultima.tipo === 'audio' ? 'Áudio' : ultima.tipo === 'imagem' && !ultima.texto ? 'Foto' : ultima.texto, autor: ultima.autor, criado: ultima.criado } : null,
         nao_lidas: msgs.filter((m) => m.direcao === 'entrada' && m.id > conv.ultima_lida).length,
         atualizado: conv.atualizado,
       };
@@ -378,7 +414,7 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
   }
   function criarCliente(dados = {}) {
     const telefone = telefoneWhatsApp(dados.telefone);
-    if (banco.listar('clientes', { telefone }).length) throw new ErroUsuario('Esse telefone já está cadastrado.', 409);
+    if (acharCliente(telefone)) throw new ErroUsuario('Esse telefone já está cadastrado.', 409);
     const campos = camposEditaveis({ etapa: 'Novo', ...dados });
     return banco.inserir('clientes', {
       telefone, nome: '', procura: '', anotacoes: '', proximo_contato: '', valor_venda: null,
@@ -524,7 +560,8 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
       nao_entendidas: banco.listar('nao_entendidas', { resolvida: false }).length,
       aguardando: banco.listar('conversas', { aguardando_pedro: true }).length,
       nome_loja: lerConfig('respostas').nome_loja,
-      whatsapp: 'nao_conectado',
+      whatsapp: canal.estado ? canal.estado() : { estado: 'nao_conectado' },
+      modo_teste: (lerConfig('whatsapp').so_numeros ?? []).length,
       leitor,
     };
   }
@@ -535,6 +572,6 @@ export function criarLoja({ banco, interpretar, canal = { enviar: async () => {}
     listarConsultas, enviarConsulta, cancelarConsulta, listarClientes, criarCliente, atualizarCliente, removerCliente, resumoCrm,
     listarAlertas, marcarAlertaLido, criarAlerta, config, salvarRobo, salvarRespostas, salvarMarcasConsulta, estado,
     enviarBikeNaConversa, listarNaoEntendidas, resolverNaoEntendida, resultados, copiaDeSeguranca, verificarLembretes,
-    textosDoRobo, salvarFrases, salvarPalavras, salvarRapidas, salvarMenu, testarMensagem,
+    textosDoRobo, salvarModoTeste, salvarFrases, salvarPalavras, salvarRapidas, salvarMenu, testarMensagem,
   };
 }

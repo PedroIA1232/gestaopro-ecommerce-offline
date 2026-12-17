@@ -20,6 +20,8 @@
     "esbuild": "^0.25.12"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.21.0"
+    "@anthropic-ai/sdk": "^1.21.0",
+    "@whiskeysockets/baileys": "^7.2.3",
+    "qrcode": "^1.5.4"
   }
 }

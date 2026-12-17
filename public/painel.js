@@ -139,12 +139,17 @@ async function atualizarEstado() {
   $('#cont-respostas').hidden = !estado.nao_entendidas;
   $('#cont-respostas').textContent = estado.nao_entendidas;
 
+  const whats = estado.whatsapp?.estado ?? 'nao_conectado';
+  desenharWhatsTopo(whats);
   const avisos = [];
-  if (estado.whatsapp !== 'conectado') {
-    avisos.push(`<div class="aviso info"><span class="texto">${estado.leitor === 'ia' ? 'Robô lendo com IA.' : 'Robô lendo por palavras-chave (IA desligada).'} WhatsApp ainda não conectado. Para testar, use o <b>Simulador</b> na aba Conversas.</span></div>`);
+  const leitura = estado.leitor === 'ia' ? 'Robô lendo com IA.' : 'Robô lendo por palavras-chave (IA desligada).';
+  if (whats !== 'conectado') {
+    avisos.push(`<div class="aviso info"><span class="texto">${leitura} ${whats === 'reconectando' ? 'WhatsApp reconectando...' : 'WhatsApp não conectado.'} Para testar sem WhatsApp, use o <b>Simulador</b> na aba Conversas.</span><button type="button" class="botao pequeno" data-abrir-whats>WhatsApp</button></div>`);
+  } else if (estado.modo_teste) {
+    avisos.push(`<div class="aviso teste"><span class="texto"><b>Modo teste:</b> o robô só responde ${estado.modo_teste === 1 ? '1 número' : `${estado.modo_teste} números`}. As outras conversas ficam para você.</span><button type="button" class="botao pequeno" data-abrir-whats>Mudar</button></div>`);
   }
   for (const a of alertas.slice(0, 4)) {
-    avisos.push(`<div class="aviso ${a.tipo === 'falha_ia' || a.tipo === 'chamar' ? 'urgente' : a.tipo === 'retorno' ? 'lembrete' : ''}" data-alerta="${a.id}"><span class="texto">${esc(a.texto)}</span>
+    avisos.push(`<div class="aviso ${['falha_ia', 'chamar', 'falha_envio'].includes(a.tipo) ? 'urgente' : a.tipo === 'retorno' ? 'lembrete' : ''}" data-alerta="${a.id}"><span class="texto">${esc(a.texto)}</span>
       ${a.conversa_id ? `<button class="botao pequeno" data-abrir-conversa="${a.conversa_id}" data-lido="${a.id}">Abrir</button>` : ''}
       <button class="botao pequeno fantasma" data-lido="${a.id}" aria-label="Dispensar aviso">OK</button></div>`);
   }
@@ -156,8 +161,98 @@ $('#avisos').addEventListener('click', async (e) => {
   const abrir = e.target.closest('[data-abrir-conversa]')?.dataset.abrirConversa;
   if (lido) await api('POST', `/api/alertas/${lido}/lido`, {});
   if (abrir) { trocarAba('conversas'); await abrirConversa(Number(abrir)); }
+  if (e.target.closest('[data-abrir-whats]')) { abrirWhatsApp(); return; }
   await atualizarEstado();
 });
+
+// ---------- WhatsApp da loja ----------
+const NOMES_WHATS = { conectado: 'WhatsApp ligado', conectando: 'Conectando...', reconectando: 'Reconectando...', aguardando_qr: 'Ler QR Code', desconectado: 'WhatsApp desligado', nao_conectado: 'WhatsApp desligado' };
+function desenharWhatsTopo(est) {
+  const b = $('#botao-whats');
+  b.classList.toggle('conectado', est === 'conectado');
+  b.classList.toggle('alerta', est === 'reconectando');
+  $('#whats-rotulo').textContent = NOMES_WHATS[est] ?? 'WhatsApp';
+  b.setAttribute('aria-label', NOMES_WHATS[est] ?? 'WhatsApp da loja');
+  b.title = NOMES_WHATS[est] ?? 'WhatsApp';
+}
+$('#botao-whats').addEventListener('click', () => abrirWhatsApp());
+
+async function abrirWhatsApp() {
+  abrirModal(`<div class="formulario painel-whats" id="painel-whats">
+    <div class="modal-topo"><h2 class="titulo-secao">WhatsApp da loja</h2><button type="button" class="botao fantasma" data-fechar>Fechar</button></div>
+    <div id="whats-corpo"><p class="suave">Carregando...</p></div>
+  </div>`);
+  await desenharPainelWhats();
+  clearInterval(abrirWhatsApp.t);
+  abrirWhatsApp.t = setInterval(async () => {
+    if (!$('#painel-whats')) { clearInterval(abrirWhatsApp.t); return; }
+    try { await desenharPainelWhats(); } catch { /* tenta de novo */ }
+  }, 2000);
+}
+
+async function desenharPainelWhats() {
+  const w = await api('GET', '/api/whatsapp');
+  const corpo = $('#whats-corpo');
+  if (!corpo) return;
+  const assinatura = JSON.stringify([w.estado, w.qr, w.numero, w.erro, w.so_numeros, w.disponivel]);
+  if (corpo.dataset.assinatura === assinatura) return;
+  // Não apaga o que o Pedro está digitando na lista do modo teste.
+  const digitando = document.activeElement?.id === 'numeros-teste' ? $('#numeros-teste').value : null;
+  corpo.dataset.assinatura = assinatura;
+  const cuidado = `<div class="cuidado"><p><b>Use só o chip separado da loja, nunca o seu número principal.</b> Esta conexão não é oficial do WhatsApp e o número pode ser bloqueado.</p></div>`;
+  let topo;
+  if (!w.disponivel) {
+    topo = `<p>O WhatsApp conecta no painel instalado no computador da loja. Aqui é só a demonstração.</p>`;
+  } else if (w.estado === 'conectado') {
+    topo = `<div class="status-whats conectado"><span class="ponto"></span><span>Conectado ao número <b>${esc(telefoneBonito(w.numero))}</b>. O robô está atendendo por ele.</span></div>
+      <p class="suave">Se você responder um cliente pelo celular da loja, o robô se cala naquela conversa, igual a quando responde por aqui.</p>
+      <div><button type="button" class="botao" id="whats-desconectar">Desconectar este celular</button></div>`;
+  } else if (w.estado === 'aguardando_qr' && w.qr) {
+    topo = `${cuidado}
+      <img class="qr" src="${esc(w.qr)}" alt="QR Code para conectar o WhatsApp da loja">
+      <ol>
+        <li>Pegue o celular com o <b>chip da loja</b> e abra o WhatsApp.</li>
+        <li>Toque em <b>Configurações</b> (ou nos três pontinhos) e depois em <b>Dispositivos conectados</b>.</li>
+        <li>Toque em <b>Conectar dispositivo</b> e aponte a câmera para este código.</li>
+      </ol>
+      <p class="suave">O código muda sozinho a cada poucos segundos. É normal.</p>`;
+  } else if (['conectando', 'reconectando'].includes(w.estado)) {
+    topo = `<div class="qr-espera">${w.estado === 'reconectando' ? 'Sem conexão com o WhatsApp. Tentando de novo sozinho... Confira a internet do computador.' : 'Conectando ao WhatsApp...'}</div>`;
+  } else {
+    topo = `${cuidado}
+      ${w.erro ? `<p class="erro">${esc(w.erro)}</p>` : ''}
+      <p>Para o robô atender pelo WhatsApp, conecte o celular do chip da loja lendo um QR Code (igual ao WhatsApp Web).</p>
+      <div><button type="button" class="botao primario" id="whats-conectar">Mostrar QR Code</button></div>`;
+  }
+  const lista = (w.so_numeros ?? []).map(telefoneBonito).join('\n');
+  corpo.innerHTML = `${topo}
+    <form id="form-teste" class="formulario">
+      <h3 class="titulo-sub">Modo teste</h3>
+      <p class="suave">Para começar com calma: coloque aqui um ou mais números (o seu, de amigos). O robô só responde a eles; os outros clientes ficam para você responder. Deixe vazio para o robô atender todo mundo.</p>
+      <label>Números que o robô responde <small>um por linha, com DDD</small>
+        <textarea id="numeros-teste" rows="3" placeholder="11 91234-5678">${esc(lista)}</textarea></label>
+      <div><button type="submit" class="botao">Salvar modo teste</button> <span class="ok" id="ok-teste" role="status"></span></div>
+    </form>`;
+  if (digitando !== null) { $('#numeros-teste').value = digitando; $('#numeros-teste').focus(); }
+  $('#whats-conectar')?.addEventListener('click', async () => {
+    try { await api('POST', '/api/whatsapp/conectar', {}); corpo.dataset.assinatura = ''; await desenharPainelWhats(); } catch (e) { avisar(e.message); }
+  });
+  $('#whats-desconectar')?.addEventListener('click', async () => {
+    if (!(await confirmar('Desconectar o WhatsApp da loja? O robô para de responder até você ler o QR Code de novo.'))) return;
+    try { await api('POST', '/api/whatsapp/desconectar', {}); corpo.dataset.assinatura = ''; await desenharPainelWhats(); await atualizarEstado(); } catch (e) { avisar(e.message); }
+  });
+  $('#form-teste').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    try {
+      const r = await api('POST', '/api/whatsapp/teste', { numeros: $('#numeros-teste').value });
+      $('#numeros-teste').blur();
+      corpo.dataset.assinatura = '';
+      await desenharPainelWhats();
+      $('#ok-teste').textContent = r.so_numeros.length ? `Salvo: o robô só responde ${r.so_numeros.length === 1 ? '1 número' : `${r.so_numeros.length} números`}.` : 'Salvo: o robô responde todo mundo.';
+      await atualizarEstado();
+    } catch (e) { avisar(e.message); }
+  });
+}
 
 // ---------- Abas ----------
 function trocarAba(aba) {
@@ -237,7 +332,7 @@ async function abrirConversa(id) {
 function bolha(m, { simulador = false } = {}) {
   const autor = m.autor === 'robo' ? 'Robô' : m.autor === 'pedro' ? 'Você (Pedro)' : '';
   const fotos = (m.fotos ?? []).map((f) => `<img src="${esc(f)}" alt="" loading="lazy">`).join('');
-  const texto = `<div class="texto">${m.tipo === 'audio' ? '<i>Áudio recebido</i>' : negrito(m.texto)}</div>`;
+  const texto = `<div class="texto">${m.tipo === 'audio' ? '<i>Áudio recebido</i>' : m.tipo === 'imagem' && !m.texto ? '<i>Foto recebida (veja no celular da loja)</i>' : negrito(m.texto)}</div>`;
   return `<div class="bolha ${m.direcao} ${m.autor}">${autor && !simulador ? `<span class="autor">${autor}</span>` : ''}${fotos}${texto}<div class="rodape">${hora(m.criado)}</div></div>`;
 }
 
@@ -804,6 +899,7 @@ const GRUPOS_FRASES = [
   ['Quando o robô chama você (e para de responder)', [
     ['chamar_fechar', 'Cliente quer fechar', ''], ['chamar_desconto', 'Cliente pede desconto', ''],
     ['chamar_pessoa', 'Cliente quer falar com você', ''], ['chamar_audio', 'Cliente mandou áudio', ''],
+    ['chamar_foto', 'Cliente mandou foto sem texto', ''],
   ]],
   ['Outras', [
     ['nao_entendi', 'Não entendeu', 'Se o menu estiver ligado, o menu vai junto.'],

@@ -19,6 +19,7 @@ export const FRASES_PADRAO = {
   chamar_desconto: 'Condição de preço quem vê é o Pedro. Já chamei ele, e ele te responde por aqui em breve.',
   chamar_pessoa: 'Claro! Já chamei o Pedro, e ele te responde por aqui em breve.',
   chamar_audio: 'Recebi seu áudio! Vou chamar o Pedro para ouvir e te responder por aqui.',
+  chamar_foto: 'Recebi sua foto! Vou chamar o Pedro para ver e te responder por aqui.',
 };
 
 // Categorias de palavra-chave que o Pedro pode ampliar, e o que cada uma faz.

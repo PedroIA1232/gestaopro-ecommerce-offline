@@ -3,6 +3,9 @@
 Leia `CLAUDE.md` e a pasta `docs/` para entender o projeto.
 
 ## Como usar no computador
+**Jeito fácil (Pedro):** clique duas vezes em `Iniciar loja.bat` (Windows) ou `Iniciar loja.command` (Mac). Passo a passo, inclusive o WhatsApp: `docs/como-ligar.md`.
+
+Jeito manual:
 1. Instale o Node 22 (nodejs.org).
 2. Copie `.env.example` para `.env` e troque `PAINEL_SENHA`.
 3. `npm run exemplos` coloca bikes e respostas de exemplo (só se o cadastro estiver vazio).
@@ -52,3 +55,10 @@ Código em `src/core/personalizado.js` (aplicado depois da leitura, vale com ou 
 ## Resultados
 Aba com 7, 30 ou 90 dias: conversas novas, quantas o robô resolveu sozinho, vezes que chamou o Pedro, vendas, mensagens por dia, bikes mais oferecidas e o que o robô precisa aprender. Conversas do simulador não entram.
 "Baixar cópia" salva tudo num arquivo (guarde num pendrive ou no Google Drive). Restaurar a cópia ainda não existe.
+
+## WhatsApp (QR Code, chip separado)
+- Código em `src/canais/whatsapp.js` (biblioteca Baileys), isolado: para trocar pela API oficial, basta outro arquivo com `iniciar`, `enviar`, `estado` e `desconectar`.
+- Botão **WhatsApp** no topo do painel: QR Code, número conectado, desconectar e **modo teste** (o robô só responde os números da lista).
+- Ignora grupos, status, listas e mensagens de antes de conectar. Mensagem que o Pedro digita no celular da loja cala o robô naquela conversa.
+- Falha no envio ou queda da conexão vira aviso vermelho no painel. Conversas do simulador nunca vão para o WhatsApp.
+- Sessão em `data/whatsapp-sessao` e cópia diária em `data/copias` (14 dias), ambas fora do git. `WHATSAPP=nao` no `.env` desliga.

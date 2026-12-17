@@ -10,6 +10,9 @@ import { criarApi } from './app/api.js';
 import Anthropic from '@anthropic-ai/sdk';
 import { interpretarPorRegras } from './core/interpretar.js';
 import { criarLeitorIA } from './ia/leitor.js';
+import { criarWhatsApp } from './canais/whatsapp.js';
+import { fazerCopiaDoDia } from './app/copias.js';
+import os from 'node:os';
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -21,7 +24,7 @@ export function lerEnv(arquivo = path.join(RAIZ, '.env')) {
       if (r) env[r[1]] = r[2].replace(/^["']|["']$/g, '');
     }
   }
-  return { ...env, ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k in env || k.startsWith('PAINEL_') || k.startsWith('IA_') || k === 'ANTHROPIC_API_KEY' || ['PORTA', 'HOST', 'ESPERA_SEGUNDOS', 'PASTA_DADOS'].includes(k))) };
+  return { ...env, ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k in env || k.startsWith('PAINEL_') || k.startsWith('IA_') || k === 'ANTHROPIC_API_KEY' || ['PORTA', 'HOST', 'ESPERA_SEGUNDOS', 'PASTA_DADOS', 'WHATSAPP'].includes(k))) };
 }
 
 const TIPOS = {
@@ -29,7 +32,7 @@ const TIPOS = {
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon',
 };
 
-export function iniciarServidor(env = lerEnv()) {
+export async function iniciarServidor(env = lerEnv()) {
   const senha = env.PAINEL_SENHA;
   if (!senha || senha === 'troque-esta-senha' || senha.length < 6) {
     throw new Error('Defina uma senha de pelo menos 6 caracteres em PAINEL_SENHA no arquivo .env (veja .env.example).');
@@ -47,18 +50,44 @@ export function iniciarServidor(env = lerEnv()) {
       modelo: env.IA_MODELO || 'claude-sonnet-5-5',
     })
     : async (textos, ctx) => interpretarPorRegras(textos, ctx);
-  const loja = criarLoja({
+  // WhatsApp por QR Code (chip separado). WHATSAPP=nao no .env desliga de vez.
+  let loja = null;
+  let whatsapp = null;
+  if (String(env.WHATSAPP ?? 'sim').toLowerCase() !== 'nao') {
+    const [baileys, QRCode] = await Promise.all([import('@whiskeysockets/baileys'), import('qrcode')]);
+    whatsapp = criarWhatsApp({
+      baileys,
+      pastaSessao: path.join(pastaDados, 'whatsapp-sessao'),
+      pastaUploads: pastaFotos,
+      pastaPublica: path.join(RAIZ, 'public'),
+      qrParaImagem: (qr) => QRCode.toDataURL(qr, { margin: 1, width: 320 }),
+      aoReceber: async (m) => { loja.receberMensagem(m); },
+      aoPedroResponder: async (telefone, texto) => { loja.registrarRespostaDoCelular(telefone, texto); },
+      aoAvisar: (tipo, texto) => loja.criarAlerta('falha_envio', texto),
+    });
+  }
+  loja = criarLoja({
     banco,
     interpretar,
     leitor: usarIA ? 'ia' : 'palavras',
-    // WhatsApp ainda não está ligado (etapa 6). Por enquanto as respostas só aparecem no painel/simulador.
-    canal: { enviar: async () => {} },
+    canal: {
+      enviar: async (telefone, msg) => {
+        if (!whatsapp) throw new Error('WhatsApp desligado no .env');
+        return whatsapp.enviar(telefone, msg);
+      },
+      estado: () => {
+        const s = whatsapp?.estado() ?? { estado: 'nao_conectado' };
+        return { estado: s.estado, numero: s.numero ?? null };
+      },
+    },
     esperaMs: Number(env.ESPERA_SEGUNDOS || 6) * 1000,
   });
+  if (whatsapp?.temSessao()) whatsapp.iniciar().catch((e) => console.error('WhatsApp:', e.message));
 
   const hashSenha = crypto.createHash('sha256').update(senha).digest();
   const api = criarApi({
     loja,
+    whatsapp,
     conferirSenha: (s) => crypto.timingSafeEqual(crypto.createHash('sha256').update(s).digest(), hashSenha),
     salvarFoto: async (dataUrl) => {
       const [, tipo, b64] = /^data:image\/(jpeg|png|webp);base64,(.+)$/.exec(dataUrl);
@@ -119,17 +148,29 @@ export function iniciarServidor(env = lerEnv()) {
   const relogio = setInterval(() => {
     loja.processarPendentes().catch((e) => console.error('Erro ao processar conversas:', e));
   }, 1000);
-  servidor.on('close', () => { clearInterval(relogio); banco.fechar(); });
+  // Cópia de segurança automática, uma por dia (as 14 mais novas ficam em data/copias).
+  const copiar = () => {
+    try { fazerCopiaDoDia({ loja, pasta: path.join(pastaDados, 'copias') }); } catch (e) { console.error('Cópia diária:', e.message); }
+  };
+  copiar();
+  const relogioCopia = setInterval(copiar, 60 * 60 * 1000);
+  servidor.on('close', () => { clearInterval(relogio); clearInterval(relogioCopia); whatsapp?.parar(); banco.fechar(); });
 
   const porta = Number(env.PORTA || 3000);
   const host = env.HOST || '127.0.0.1';
-  return new Promise((ok) => servidor.listen(porta, host, () => ok({ servidor, loja, porta, host })));
+  return new Promise((ok) => servidor.listen(porta, host, () => ok({ servidor, loja, whatsapp, porta, host })));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
+    process.on('unhandledRejection', (e) => console.error('Erro não tratado:', e));
     const { porta, host } = await iniciarServidor();
     console.log(`Painel no ar: http://${host === '0.0.0.0' ? 'localhost' : host}:${porta}`);
+    if (host === '0.0.0.0') {
+      const ips = Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i.address);
+      for (const ip of ips) console.log(`No celular (mesmo Wi-Fi): http://${ip}:${porta}`);
+    }
+    console.log('Deixe esta janela aberta. Fechar a janela desliga o robô.');
   } catch (e) {
     console.error(e.message);
     process.exit(1);

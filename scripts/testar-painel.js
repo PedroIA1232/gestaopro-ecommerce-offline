@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { iniciarServidor } from '../src/server.js';
 import { carregarExemplos } from '../src/app/exemplos.js';
+import QRCode from 'qrcode';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -16,7 +17,7 @@ const pastaDados = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-teste-'));
 const pastaFotos = path.resolve(process.env.PASTA_FOTOS || 'dist/telas');
 fs.mkdirSync(pastaFotos, { recursive: true });
 const SENHA = 'senha-do-teste';
-const { servidor, loja, porta } = await iniciarServidor({
+const { servidor, loja, whatsapp, porta } = await iniciarServidor({
   PAINEL_SENHA: SENHA, PORTA: '0', HOST: '127.0.0.1', ESPERA_SEGUNDOS: '2', PASTA_DADOS: pastaDados,
 });
 carregarExemplos(loja);
@@ -394,6 +395,37 @@ async function rodar(largura, altura, rotulo) {
     const [copia] = await Promise.all([p.waitForEvent('download'), p.click('#baixar-copia')]);
     const dados = JSON.parse(fs.readFileSync(await copia.path(), 'utf8'));
     assert.ok(dados.tabelas.bikes.length >= 12);
+  });
+
+  await passo(`[${rotulo}] WhatsApp: aviso do chip, QR Code, conectado e modo teste`, async () => {
+    const estadoReal = whatsapp.estado;
+    try {
+      await p.click('#botao-whats');
+      await p.waitForSelector('#whats-conectar');
+      assert.match(await p.textContent('#painel-whats'), /chip separado da loja, nunca o seu número principal/);
+      // Simula o que o WhatsApp devolve (daqui não dá para falar com o WhatsApp de verdade).
+      const qr = await QRCode.toDataURL('teste-do-painel', { margin: 1, width: 320 });
+      whatsapp.estado = () => ({ estado: 'aguardando_qr', qr, numero: null });
+      await p.waitForSelector('#painel-whats img.qr', { timeout: 5000 });
+      await semRolagemLateral(p, largura);
+      await foto('whatsapp-qr');
+      whatsapp.estado = () => ({ estado: 'conectado', qr: null, numero: '5511900001111' });
+      await p.waitForSelector('#whats-desconectar', { timeout: 5000 });
+      assert.match(await p.textContent('#painel-whats'), /\(11\) 90000-1111/);
+      await p.fill('#numeros-teste', '11 98888-7777');
+      await p.click('#form-teste button[type=submit]');
+      await p.waitForSelector('#ok-teste:has-text("1 número")');
+      assert.deepEqual(loja.config().whatsapp.so_numeros, ['5511988887777']);
+      await foto('whatsapp-conectado');
+      await p.click('#painel-whats [data-fechar]');
+      await p.waitForSelector('#botao-whats.conectado');
+      await p.waitForSelector('.aviso.teste:has-text("Modo teste")');
+      await foto('whatsapp-topo');
+      loja.salvarModoTeste([]);
+    } finally {
+      whatsapp.estado = estadoReal;
+      if (await p.locator('#modal[open]').count()) await p.click('#modal [data-fechar]');
+    }
   });
 
   await passo(`[${rotulo}] liga e desliga do robô no topo, por horário`, async () => {

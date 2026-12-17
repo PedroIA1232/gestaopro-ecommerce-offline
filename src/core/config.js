@@ -9,6 +9,8 @@ export const CONFIG_PADRAO = {
   palavras: {},
   rapidas: [],
   menu: MENU_PADRAO,
+  // Modo teste do WhatsApp: com números aqui, o robô só responde a eles (os outros ficam para o Pedro).
+  whatsapp: { so_numeros: [] },
   marcas_consulta: ['Scott', 'OGGI', 'Trek', 'Caloi', 'Specialized', 'Cannondale', 'Giant'],
 };
 

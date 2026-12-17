@@ -3,7 +3,7 @@ import { ErroUsuario } from './loja.js';
 
 const DIA = 86400000;
 
-export function criarApi({ loja, conferirSenha, salvarFoto, agora = () => Date.now(), validadeSessao = 30 * DIA }) {
+export function criarApi({ loja, whatsapp = null, conferirSenha, salvarFoto, agora = () => Date.now(), validadeSessao = 30 * DIA }) {
   const sessoes = new Map();
   const tentativas = { erros: 0, bloqueadoAte: 0 };
 
@@ -46,6 +46,21 @@ export function criarApi({ loja, conferirSenha, salvarFoto, agora = () => Date.n
     ['GET', /^\/api\/conversas\/(\d+)$/, ({ p }) => loja.obterConversa(p[1])],
     ['POST', /^\/api\/conversas\/(\d+)\/responder$/, ({ p, corpo }) => loja.responderComoPedro(p[1], corpo?.texto, Array.isArray(corpo?.fotos) ? corpo.fotos : [])],
     ['POST', /^\/api\/conversas\/(\d+)\/robo$/, ({ p, corpo }) => loja.ligarRoboNaConversa(p[1], Boolean(corpo?.ativo))],
+
+    // WhatsApp (só existe no servidor de verdade; na demonstração fica indisponível).
+    ['GET', /^\/api\/whatsapp$/, () => ({
+      disponivel: Boolean(whatsapp), ...(whatsapp ? whatsapp.estado() : { estado: 'nao_conectado' }),
+      so_numeros: loja.config().whatsapp?.so_numeros ?? [],
+    })],
+    ['POST', /^\/api\/whatsapp\/conectar$/, async () => {
+      exigir(whatsapp, 'O WhatsApp só conecta no painel instalado no computador da loja.');
+      return whatsapp.iniciar();
+    }],
+    ['POST', /^\/api\/whatsapp\/desconectar$/, async () => {
+      exigir(whatsapp, 'O WhatsApp só conecta no painel instalado no computador da loja.');
+      return whatsapp.desconectar();
+    }],
+    ['POST', /^\/api\/whatsapp\/teste$/, ({ corpo }) => ({ so_numeros: loja.salvarModoTeste(corpo?.numeros ?? []).so_numeros })],
 
     ['GET', /^\/api\/consultas$/, () => loja.listarConsultas()],
     ['POST', /^\/api\/consultas\/(\d+)\/enviar$/, async ({ p, corpo }) => resultadoBike(await loja.enviarConsulta(p[1], corpo ?? {}))],

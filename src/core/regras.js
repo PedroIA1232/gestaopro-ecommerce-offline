@@ -79,7 +79,7 @@ const msg = (texto, fotos = []) => ({ texto, fotos });
 
 export function decidir({
   classificacao: c, perfil: anterior = {}, bikes = [], config, primeiraResposta = false,
-  ofertadas = [], temAudio = false, consultaPendente = null, extras = {},
+  ofertadas = [], temAudio = false, temFoto = false, consultaPendente = null, extras = {},
 }) {
   const nomeLoja = config?.respostas?.nome_loja?.trim() || 'loja';
   const f = frasesDoRobo(config?.frases);
@@ -93,13 +93,14 @@ export function decidir({
 
   // 1) Coisas que só o Pedro resolve: o robô avisa e para naquela conversa.
   const motivoPedro = temAudio ? 'audio'
+    : temFoto ? 'foto'
     : it.has('fechar') ? 'fechar'
     : it.has('desconto') ? 'desconto'
     : it.has('pessoa') ? 'pessoa' : null;
   if (motivoPedro) {
-    const textos = { audio: f.chamar_audio, fechar: f.chamar_fechar, desconto: f.chamar_desconto, pessoa: f.chamar_pessoa };
+    const textos = { audio: f.chamar_audio, foto: f.chamar_foto, fechar: f.chamar_fechar, desconto: f.chamar_desconto, pessoa: f.chamar_pessoa };
     const alertas = {
-      audio: 'mandou um áudio', fechar: 'quer fechar a compra', desconto: 'pediu desconto', pessoa: 'pediu para falar com você',
+      audio: 'mandou um áudio', foto: 'mandou uma foto sem texto', fechar: 'quer fechar a compra', desconto: 'pediu desconto', pessoa: 'pediu para falar com você',
     };
     r.acao = 'chamar_pedro';
     r.motivo = motivoPedro;
