@@ -907,6 +907,11 @@ const GRUPOS_FRASES = [
   ]],
 ];
 const CATEGORIAS = [
+  ['Perguntas sobre a loja', [
+    ['entrega', 'Entrega', 'entrega, frete, envia'], ['garantia', 'Garantia', 'garantia'],
+    ['endereco', 'Endereço', 'endereço, onde fica, localização'], ['pagamento', 'Pagamento', 'pix, cartão, boleto, parcelar'],
+    ['horario', 'Horário', 'horário, que horas, abre, funciona'],
+  ]],
   ['Chamam você', [
     ['fechar', 'Quer fechar a compra', 'quero comprar, vou levar, pode separar, fechou'],
     ['desconto', 'Pede desconto', 'desconto, faz por, melhor preço, chorinho'],
@@ -917,11 +922,6 @@ const CATEGORIAS = [
     ['desistir', 'Desistiu', 'vou pensar, deixa pra lá, não vou levar'],
     ['seminova', 'Quer seminova ou usada', 'usada, seminova, segunda mão'],
     ['mais_opcoes', 'Quer ver mais opções', 'tem outras, mais opções, outros modelos'],
-  ]],
-  ['Perguntas de informação (respondidas com a parte Informações)', [
-    ['entrega', 'Entrega', 'entrega, frete, envia'], ['garantia', 'Garantia', 'garantia'],
-    ['endereco', 'Endereço', 'endereço, onde fica, localização'], ['pagamento', 'Pagamento', 'pix, cartão, boleto, parcelar'],
-    ['horario', 'Horário', 'horário, que horas, abre, funciona'],
   ]],
   ['Tipo de bike', [
     ['urbana', 'Cidade / passeio', 'cidade, trabalho, passeio, lazer'], ['mtb', 'Trilha (MTB)', 'trilha, mtb, montanha, terra'],
@@ -981,10 +981,13 @@ function desenharFrases() {
   const { frases, frases_padrao: padrao } = tela.textosRobo;
   $('#form-frases').innerHTML = `<h3 class="titulo-sub">Frases do robô</h3>
     <p class="suave">Troque o jeito que o robô fala. Campo vazio usa a frase padrão (aparece em cinza). Preço e parcela não entram aqui: saem sempre do cadastro das bikes.</p>
-    ${GRUPOS_FRASES.map(([grupo, itens]) => `<fieldset class="grupo"><legend>${grupo}</legend>
-      ${itens.map(([k, rotulo, dica]) => `<label>${rotulo}${dica ? ` <small>${esc(dica)}</small>` : ''}
-        <textarea name="${k}" rows="2" placeholder="${esc(padrao[k])}">${esc(frases[k] ?? '')}</textarea></label>`).join('')}
-    </fieldset>`).join('')}
+    <div class="grupos-palavras">${GRUPOS_FRASES.map(([grupo, itens], i) => {
+      const mudadas = itens.filter(([k]) => frases[k]).length;
+      return `<details class="grupo-abre" ${i === 0 ? 'open' : ''}><summary>${grupo}${mudadas ? `<span class="qtd">${mudadas === 1 ? '1 frase sua' : `${mudadas} frases suas`}</span>` : ''}</summary>
+      <div class="corpo-grupo">${itens.map(([k, rotulo, dica]) => `<label>${rotulo}${dica ? ` <small>${esc(dica)}</small>` : ''}
+        <textarea name="${k}" rows="2" placeholder="${esc(padrao[k])}">${esc(frases[k] ?? '')}</textarea></label>`).join('')}</div>
+    </details>`;
+    }).join('')}</div>
     ${rodapeSalvar('ok-frases', 'Salvar frases')}`;
 }
 $('#form-frases').addEventListener('submit', async (e) => {
@@ -994,20 +997,69 @@ $('#form-frases').addEventListener('submit', async (e) => {
 });
 
 // Palavras-chave
-function desenharPalavras() {
+// Cada assunto mostra as palavras do Pedro como etiquetas. Adicionar ou tirar salva na hora.
+function desenharPalavras(foco = null) {
   const { palavras } = tela.textosRobo;
+  const abertos = new Set($$('#form-palavras details[open]').map((d) => d.dataset.grupo));
+  const primeiraVez = !$('#form-palavras details');
   $('#form-palavras').innerHTML = `<h3 class="titulo-sub">Palavras-chave</h3>
-    <p class="suave">O robô já reconhece as palavras em cinza. Acrescente as que seus clientes usam, separadas por vírgula. Acento e maiúscula não importam.</p>
-    ${CATEGORIAS.map(([grupo, itens]) => `<fieldset class="grupo"><legend>${grupo}</legend>
-      ${itens.map(([k, rotulo, ja]) => `<label>${rotulo} <small>Já reconhece: ${esc(ja)}…</small>
-        <input name="${k}" value="${esc((palavras[k] ?? []).join(', '))}" placeholder="Suas palavras, separadas por vírgula" autocomplete="off"></label>`).join('')}
-    </fieldset>`).join('')}
-    ${rodapeSalvar('ok-palavras', 'Salvar palavras')}`;
+    <div class="dica-palavras"><p>Ensine as palavras que seus clientes usam. Não precisa escrever plural, verbo nem acento: <b>entrega</b> já vale para "entregas", "entregam" e "entregar". Pode ser frase também, como <b>faz entrega</b>, em qualquer ordem.</p></div>
+    <div class="grupos-palavras">${CATEGORIAS.map(([grupo, itens], gi) => {
+      const total = itens.reduce((n, [k]) => n + (palavras[k]?.length ?? 0), 0);
+      const aberto = primeiraVez ? gi === 0 : abertos.has(String(gi));
+      return `<details class="grupo-abre" data-grupo="${gi}" ${aberto ? 'open' : ''}>
+        <summary>${grupo}${total ? `<span class="qtd">${total === 1 ? '1 palavra sua' : `${total} palavras suas`}</span>` : ''}</summary>
+        <div class="corpo-grupo">${itens.map(([k, rotulo, ja]) => `<div class="linha-palavra" data-cat="${k}">
+          <div class="nome-cat"><b>${rotulo}</b><small>Já entende: ${esc(ja)}…</small></div>
+          <div class="caixa-tags">
+            ${(palavras[k] ?? []).map((p, i) => `<span class="tag">${esc(p)}<button type="button" data-tirar="${k}" data-i="${i}" aria-label="Tirar ${esc(p)}">×</button></span>`).join('')}
+            <input class="nova-tag" name="${k}" data-cat="${k}" placeholder="+ palavra" autocomplete="off" aria-label="Nova palavra para ${rotulo}" enterkeyhint="done">
+          </div>
+        </div>`).join('')}</div>
+      </details>`;
+    }).join('')}</div>
+    <span class="ok" id="ok-palavras" role="status"></span>`;
+  if (foco) $(`#form-palavras input[data-cat="${foco}"]`)?.focus();
 }
-$('#form-palavras').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const dados = Object.fromEntries($$('input', e.target).map((i) => [i.name, i.value]));
-  try { tela.textosRobo.palavras = await api('POST', '/api/robo/palavras', dados); desenharPalavras(); mostrarOk('ok-palavras', 'Palavras salvas'); } catch (err) { avisar(err.message); }
+async function salvarPalavras(cat, nova, foco) {
+  const atual = structuredClone(tela.textosRobo.palavras);
+  atual[cat] = nova;
+  try {
+    tela.textosRobo.palavras = await api('POST', '/api/robo/palavras', atual);
+    desenharPalavras(foco);
+    mostrarOk('ok-palavras', 'Palavras salvas');
+  } catch (err) { avisar(err.message); }
+}
+function adicionarPalavras(input) {
+  const cat = input.dataset.cat;
+  const novas = input.value.split(',').map((p) => p.trim()).filter((p) => p.length >= 2);
+  input.value = '';
+  if (!novas.length) return;
+  const lista = [...(tela.textosRobo.palavras[cat] ?? [])];
+  for (const n of novas) if (!lista.some((p) => p.toLowerCase() === n.toLowerCase())) lista.push(n);
+  salvarPalavras(cat, lista, cat);
+}
+$('#form-palavras').addEventListener('submit', (e) => e.preventDefault());
+$('#form-palavras').addEventListener('keydown', (e) => {
+  if (!e.target.matches('input.nova-tag')) return;
+  if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); adicionarPalavras(e.target); }
+  if (e.key === 'Backspace' && !e.target.value) {
+    const lista = tela.textosRobo.palavras[e.target.dataset.cat] ?? [];
+    if (lista.length) salvarPalavras(e.target.dataset.cat, lista.slice(0, -1), e.target.dataset.cat);
+  }
+});
+$('#form-palavras').addEventListener('focusout', (e) => {
+  if (e.target.matches('input.nova-tag') && e.target.value.trim()) adicionarPalavras(e.target);
+});
+$('#form-palavras').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tirar]');
+  if (b) {
+    const cat = b.dataset.tirar;
+    salvarPalavras(cat, (tela.textosRobo.palavras[cat] ?? []).filter((_, i) => i !== Number(b.dataset.i)));
+    return;
+  }
+  const caixa = e.target.closest('.caixa-tags');
+  if (caixa && e.target === caixa) $('input', caixa).focus();
 });
 
 // Respostas rápidas
@@ -1125,6 +1177,7 @@ $('#form-testar').addEventListener('submit', async (e) => {
       r.extras.chamarPedro && 'resposta rápida (chama você)',
     ].filter(Boolean);
     caixa.innerHTML = `<div class="entendeu"><b>Entendeu:</b> ${entendeu.map((x) => `<span class="selo">${esc(x)}</span>`).join(' ')}</div>
+      ${(r.extras.bateu ?? []).length ? `<div class="bateu">Bateu com: ${r.extras.bateu.map((b) => `"${esc(b.palavra)}"`).join(', ')}</div>` : ''}
       <div class="acao-teste ${r.acao === 'chamar_pedro' ? 'chama' : ''}"><b>O robô:</b> ${esc(NOMES_ACAO[r.acao] ?? r.acao)}</div>
       <div class="bolhas-teste">${r.mensagens.map((m) => `<div class="bolha robo"><div class="texto">${negrito(m.texto)}</div>${m.fotos?.length ? `<div class="pequeno suave">+ ${m.fotos.length} foto(s)</div>` : ''}</div>`).join('')}</div>`;
   } catch (err) { caixa.innerHTML = `<p class="erro">${esc(err.message)}</p>`; }

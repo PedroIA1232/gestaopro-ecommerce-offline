@@ -55,7 +55,7 @@ async function rodar(largura, altura, rotulo) {
     await p.fill('#form-login [name=senha]', SENHA);
     await p.click('#form-login button[type=submit]');
     await p.waitForSelector('#app:not([hidden])');
-    await p.waitForSelector('#robo-status:has-text("respondendo agora")');
+    await p.waitForSelector('#robo-status:has-text("respondendo agora")', { state: 'attached' }); // no celular fica escondido quando está tudo bem
   });
 
   await passo(`[${rotulo}] aba Bikes mostra as bikes de exemplo`, async () => {
@@ -312,12 +312,26 @@ async function rodar(largura, altura, rotulo) {
 
   await passo(`[${rotulo}] Palavras-chave: "bora fechar" passa a chamar o Pedro`, async () => {
     await p.click('#sub-respostas [data-sub-aba=palavras]');
-    await p.fill('#form-palavras [name=fechar]', 'bora fechar, manda o pix');
-    await p.click('#form-palavras button[type=submit]');
+    // o grupo "Chamam você" começa fechado: abre e digita a palavra, Enter salva na hora
+    await p.click('#form-palavras details:has(input[data-cat=fechar]) > summary');
+    await p.fill('#form-palavras input[data-cat=fechar]', 'bora fechar, manda o pix');
+    await p.press('#form-palavras input[data-cat=fechar]', 'Enter');
     await p.waitForSelector('#ok-palavras:has-text("salvas")');
-    await p.fill('#texto-testar', 'bora fechar então');
+    await p.waitForSelector('#form-palavras .linha-palavra[data-cat=fechar] .tag:has-text("manda o pix")');
+    assert.deepEqual(loja.config().palavras.fechar, ['bora fechar', 'manda o pix']);
+    // continua aberto depois de salvar
+    assert.ok(await p.isVisible('#form-palavras input[data-cat=fechar]'));
+    await semRolagemLateral(p, largura);
+    await foto('palavras');
+    // ordem trocada e plural também batem
+    await p.fill('#texto-testar', 'me manda os pix que eu pago');
     await p.click('#form-testar button[type=submit]');
     await p.waitForSelector('#resultado-teste .acao-teste.chama');
+    await p.waitForSelector('#resultado-teste .bateu:has-text("manda o pix")');
+    // tirar uma etiqueta
+    await p.click('#form-palavras [data-tirar=fechar][data-i="1"]');
+    await p.waitForFunction(() => !document.querySelector('#form-palavras .linha-palavra[data-cat=fechar] .tag:nth-of-type(2)'));
+    assert.deepEqual(loja.config().palavras.fechar, ['bora fechar']);
   });
 
   await passo(`[${rotulo}] Respostas rápidas: capacete responde o texto do Pedro`, async () => {

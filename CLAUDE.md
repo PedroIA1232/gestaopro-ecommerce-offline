@@ -9,6 +9,7 @@ CRM ampliado: cadastro manual de cliente, busca, arrastar entre etapas, próximo
 Aba Respostas configura frases, palavras-chave, respostas rápidas e menu numerado (sem IA), com caixa de teste.
 Melhorias (15/12/2026): lista "Não entendidas" com Ensinar, aviso de retorno no dia do próximo contato, aba Resultados, Mandar bike e Texto pronto na conversa, planilha de clientes e cópia de segurança (sem restaurar ainda).
 WhatsApp (17/12/2026): conexão por QR Code pronta em `src/canais/whatsapp.js` (Baileys), com tela no painel, modo teste (só números escolhidos), aviso de queda e cópia diária em `data/copias`. Testada com WhatsApp de mentira; **falta o teste real** no computador do Pedro com o chip (daqui não se alcança o WhatsApp). Guia: `docs/como-ligar.md`. Roda no computador da loja; servidor pago ainda não. Sem IA, o leitor é por palavras-chave.
+Palavras-chave tolerantes (17/12/2026): `src/core/casar.js` aceita plural, verbo, ordem trocada, palavras a mais e 1 erro de digitação. Mensagem do cliente não é marcada como lida (sem `readMessages`; após resposta do robô a conversa volta a não lida) — confirmar no teste real. Visual claro e moderno; aba Palavras-chave com etiquetas que salvam na hora e grupos que abrem e fecham.
 Demonstração privada no navegador: https://claude.ai/artifact/LT4PM2xWDrzdtGbEKvd23y (senha demo123).
 Antes de mexer, rode `npm test` e `npm run test:painel`. Veja o README.
 
